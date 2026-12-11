@@ -116,7 +116,7 @@ def extract_multilingual_app_or_url(prompt: str) -> dict[str, Any] | None:
     clean = prompt.strip()
     # Match patterns like: "VS Code kholo", "Mera Chrome open kar", "Calculator chalao", "Open Chrome"
     m_hinglish_app = re.match(
-        r"^(?:(?:mera|meri|mere|please|abhi|jaldi|zara)\s+)*"
+        r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:mera|meri|mere|please|abhi|jaldi|zara)\s+)*"
         r"(vscode|vs code|code|calculator|calc|notepad|explorer|terminal|powershell|cmd|chrome|edge|paint|settings|task manager|clock|camera)"
         r"(?:\s+(?:ko|app))?\s+(?:kholo|khol\s+do|khol|open\s+karo|open\s+kar|chalao|chala\s+do|start\s+karo|start\s+kar)\.?$",
         clean,
@@ -126,7 +126,7 @@ def extract_multilingual_app_or_url(prompt: str) -> dict[str, Any] | None:
         return {"type": "app", "target": m_hinglish_app.group(1)}
 
     m_hinglish_url = re.match(
-        r"^(?:(?:mera|please|abhi|jaldi)\s+)*"
+        r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:mera|please|abhi|jaldi)\s+)*"
         r"(youtube|google|github|gmail|calendar|chatgpt)"
         r"(?:\s+(?:ko))?\s+(?:kholo|khol\s+do|khol|open\s+karo|open\s+kar|chalao)\.?$",
         clean,
