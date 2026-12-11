@@ -6,6 +6,8 @@ import json
 import os
 import platform
 import shutil
+import difflib
+import re
 import subprocess
 import time
 from datetime import datetime
@@ -343,8 +345,41 @@ def launch_app(app_name_or_path: str, args: str = "") -> dict[str, Any]:
 
     # Search Windows Start Menu / AppX apps (exact match first, then substring match)
     start_apps = _get_start_apps()
-    exact = next((a for a in start_apps if a["name"].lower() == key), None)
-    partial = exact or next((a for a in start_apps if key in a["name"].lower()), None)
+
+    def _norm_app_name(value: str) -> str:
+        value = re.sub(r"\.(exe|lnk)$", "", value.strip().lower())
+        value = re.sub(r"[^a-z0-9]+", " ", value)
+        value = re.sub(r"\s+", " ", value).strip()
+        value = re.sub(r"\s+(app|application)$", "", value)
+        return value
+
+    normalized_key = _norm_app_name(raw)
+    normalized_apps = [(a, _norm_app_name(a["name"])) for a in start_apps]
+    exact = next((a for a, name in normalized_apps if name == normalized_key), None)
+    partial = exact or next(
+        (a for a, name in normalized_apps if normalized_key and (normalized_key in name or name in normalized_key)),
+        None,
+    )
+
+    # Handle shortened names and speech-to-text variations without guessing among multiple apps.
+    if partial is None and normalized_key:
+        token_matches = [
+            a for a, name in normalized_apps
+            if all(token in name.split() for token in normalized_key.split())
+        ]
+        if len(token_matches) == 1:
+            partial = token_matches[0]
+
+    if partial is None and normalized_key:
+        candidates = difflib.get_close_matches(
+            normalized_key,
+            [name for _, name in normalized_apps],
+            n=1,
+            cutoff=0.82,
+        )
+        if candidates:
+            partial = next((a for a, name in normalized_apps if name == candidates[0]), None)
+
     if partial:
         try:
             subprocess.Popen(
