@@ -22,9 +22,8 @@ _REASONING_RE = re.compile(
     re.IGNORECASE,
 )
 _APP_LAUNCH_RE = re.compile(
-    r"^(?:(?:hey\\s+)?si[\\s,:-]*)?(?:(?:please|kindly|can you|could you|abhi|jaldi|zara|mera|meri|mere)\\s+)*"
-    r"(?:open|launch|start|run)\\s+.+|"
-    r"^(?:(?:hey\\s+)?si[\\s,:-]*)?(?:(?:mera|meri|mere|please|abhi|jaldi|zara)\\s+)*.+\\s+(?:ko\\s+)?(?:kholo|khol\\s+do|khol|chalao|chala\\s+do|start\\s+karo|start\\s+kar)[.!?]*$",
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:please|kindly|can you|could you|abhi|jaldi|zara|mera|meri|mere)\s+)*(?:open|launch|start|run)\s+.+$|"
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:mera|meri|mere|please|abhi|jaldi|zara)\s+)*.+\s+(?:ko\s+)?(?:kholo|khol\s+do|khol|chalao|chala\s+do|start\s+karo|start\s+kar)[.!?]*$",
     re.IGNORECASE,
 )
 _LOCAL_OP_RE = re.compile(
