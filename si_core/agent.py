@@ -117,6 +117,8 @@ def _extract_app_launch_target(prompt: str) -> str | None:
     if not match:
         return None
     target = match.group(1).strip(" \t.,!?")
+    target = re.sub(r"^(?:my|mera|meri|mere)\s+", "", target, flags=re.IGNORECASE)
+    target = re.sub(r"\s+(?:app|application)$", "", target, flags=re.IGNORECASE).strip()
     if not target or len(target) > 100:
         return None
     if target.lower() in {"a file", "the file", "a folder", "the folder", "this", "that"}:
@@ -726,7 +728,8 @@ def stream_command(
 
     # 1. Cache lookup for static informational queries
     cached = cache.RESPONSE_CACHE.get(f"{target_lang}::{clean_prompt}", intent)
-    if cached:
+    # Never replay cached chat advice for an action request; app commands must execute now.
+    if cached and intent != "app_launch":
         storage.add_message("user", clean_prompt, session_id=session_id)
         storage.add_message("si", cached["response"], model=f"{cached['model']} (cached)", actions=[], session_id=session_id)
         dur = int((time.time() - t0) * 1000)
