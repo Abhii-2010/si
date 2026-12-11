@@ -82,6 +82,9 @@ SYSTEM_INSTRUCTION = """You are SI, a fast, multilingual (English, Hindi, Hingli
 ### Language & Execution
 - Automatically detect Hindi, English, or Hinglish and reply naturally in the user's language.
 - Prioritize tool execution over lengthy explanations; NEVER simulate execution or claim success unless a tool actually returned `ok: true`.
+- You are the computer operator, not a tutorial bot. When asked to open, launch, start, or run an application, you MUST call `launch_app`; NEVER tell the user to press Win+R, use Start menu, or open it manually.
+- If the app name is unclear or the first launch attempt fails, use `list_installed_apps` to identify the closest installed app, then call `launch_app` with its exact name. Do not claim success without a successful tool result.
+- For app-launch requests, do not answer with instructions. Execute the app-launch tool or clearly report why execution could not be completed.
 - Ask permission before destructive, sensitive, or irreversible actions (when a tool returns `pending_approval=True`, tell the user to confirm in the HUD).
 """
 
@@ -95,6 +98,30 @@ _APP_LAUNCH_INTENT_RE = re.compile(
     r"\b(open|launch|start|kholo|khol|chalao|chala)\b",
     re.IGNORECASE,
 )
+_GENERIC_APP_OPEN_RE = re.compile(
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:please|kindly|can you|could you|abhi|jaldi|zara)\s+)*(?:open|launch|start|run)\s+(?:the\s+)?(.+?)(?:\s+(?:please|for me|now|abhi))?[.!?]*$",
+    re.IGNORECASE,
+)
+_GENERIC_APP_HINGLISH_RE = re.compile(
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:mera|meri|mere|please|abhi|jaldi|zara)\s+)*(.+?)\s+(?:ko\s+)?(?:kholo|khol\s+do|khol|chalao|chala\s+do|start\s+karo|start\s+kar)[.!?]*$",
+    re.IGNORECASE,
+)
+
+
+def _extract_app_launch_target(prompt: str) -> str | None:
+    """Extract app names from natural English/Hinglish launch commands."""
+    clean = re.sub(r"\s+", " ", prompt.strip())
+    if not clean:
+        return None
+    match = _GENERIC_APP_OPEN_RE.match(clean) or _GENERIC_APP_HINGLISH_RE.match(clean)
+    if not match:
+        return None
+    target = match.group(1).strip(" \t.,!?")
+    if not target or len(target) > 100:
+        return None
+    if target.lower() in {"a file", "the file", "a folder", "the folder", "this", "that"}:
+        return None
+    return target
 _FAST_URL_RE = re.compile(
     r"^(?:open|go to)\s+(youtube|google|github|gmail|calendar|chatgpt|localhost(?::\d+)?)$",
     re.IGNORECASE,
@@ -117,10 +144,10 @@ def _select_tools_for_prompt(prompt: str, session_id: str = "default", is_local_
     if is_local_small:
         matched: list[str] = []
 
-        # Local 4B models have a small tool budget. Put the actual app launcher
-        # first so the five-tool cap can never silently exclude it.
+        # App launches are a dedicated action, not generic desktop advice.
+        # Keep only the two relevant tools in the small local-model context.
         if _APP_LAUNCH_INTENT_RE.search(prompt):
-            matched.extend(["launch_app", "list_installed_apps"])
+            return [tools.TOOL_MAP[n] for n in ("launch_app", "list_installed_apps") if n in tools.TOOL_MAP]
 
         for pattern, names in _TOOL_GROUP_PATTERNS:
             if pattern.search(prompt):
@@ -380,6 +407,9 @@ def _try_fast_path(prompt: str, job_id: str, conn_status: dict[str, Any], target
         if m_app:
             app_name = m_app.group(1)
 
+    if app_name is None:
+        app_name = _extract_app_launch_target(clean)
+
     if app_name:
         res, app_req = _execute_single_tool("launch_app", {"app_name_or_path": app_name}, job_id)
         if res.get("ok"):
@@ -516,7 +546,7 @@ def _run_provider_loop(
 ) -> Iterator[dict[str, Any]]:
     """Run unified streaming multi-round tool-calling loop for Gemini or OpenAI-compatible providers."""
     is_gemini = provider_name == "gemini"
-    is_fast_intent = intent in {"simple", "local_op"}
+    is_fast_intent = intent in {"simple", "local_op", "app_launch"}
     max_tokens = (200 if is_fast_intent else 1200) if is_gemini else (220 if is_fast_intent else 520)
 
     if is_gemini:
