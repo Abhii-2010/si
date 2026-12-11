@@ -86,7 +86,13 @@ SYSTEM_INSTRUCTION = """You are SI, a fast, multilingual (English, Hindi, Hingli
 """
 
 _FAST_APP_RE = re.compile(
-    r"^(?:open|launch|start)\s+(vscode|vs code|code|calculator|calc|notepad|explorer|terminal|powershell|cmd|chrome|edge|paint|settings|task manager)$",
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:please|kindly|can you|could you|abhi|jaldi|zara)\s+)*(?:open|launch|start)\s+(?:the\s+)?"
+    r"(vscode|vs code|code|calculator|calc|notepad|explorer|terminal|powershell|cmd|chrome|edge|paint|settings|task manager)"
+    r"(?:\s+(?:please|for me|now|abhi))?[.!?]*$",
+    re.IGNORECASE,
+)
+_APP_LAUNCH_INTENT_RE = re.compile(
+    r"\b(open|launch|start|kholo|khol|chalao|chala)\b",
     re.IGNORECASE,
 )
 _FAST_URL_RE = re.compile(
@@ -110,6 +116,12 @@ def _select_tools_for_prompt(prompt: str, session_id: str = "default", is_local_
 
     if is_local_small:
         matched: list[str] = []
+
+        # Local 4B models have a small tool budget. Put the actual app launcher
+        # first so the five-tool cap can never silently exclude it.
+        if _APP_LAUNCH_INTENT_RE.search(prompt):
+            matched.extend(["launch_app", "list_installed_apps"])
+
         for pattern, names in _TOOL_GROUP_PATTERNS:
             if pattern.search(prompt):
                 for n in names:
