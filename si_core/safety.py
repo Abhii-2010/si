@@ -1,0 +1,184 @@
+"""Security guardrails, approval gates, protected paths, and Emergency STOP controller."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import threading
+from pathlib import Path
+from typing import Any
+
+from si_core import storage
+
+EMERGENCY_STOP_EVENT = threading.Event()
+_PROC_LOCK = threading.Lock()
+_ACTIVE_PROCS: set[subprocess.Popen[Any]] = set()
+_JOB_CANCEL_EVENTS: dict[str, threading.Event] = {}
+
+_DESTRUCTIVE_CMD_RE = re.compile(
+    r"(\brm\s+-rf?\b|\bdel\s+/|\berase\b|\brmdir\b|\bRemove-Item\b|\bformat\b|"
+    r"\bdiskpart\b|\bshutdown\b|\bRestart-Computer\b|\bStop-Computer\b|"
+    r"\breg\s+delete\b|\bnet\s+user\b|\btaskkill\b|\bStop-Process\b|"
+    r"\bgit\s+push\b.*--force|\bgit\s+reset\s+--hard\b|\bdocker\s+system\s+prune\b|"
+    r"\bdocker\s+rm\s+-f\b|\bwinget\s+uninstall\b|\bpip\s+uninstall\b)",
+    re.IGNORECASE,
+)
+
+_PROTECTED_SYSTEM_PARTS = (
+    "\\windows\\",
+    "\\program files\\",
+    "\\program files (x86)\\",
+    "\\system32\\",
+    "\\.ssh\\",
+)
+
+_SENSITIVE_BROWSER_ACTION_RE = re.compile(
+    r"\b(purchase|checkout|pay|buy now|place order|confirm order|send email|publish|delete account)\b",
+    re.IGNORECASE,
+)
+
+_PC_CONTROL_TOOLS = {
+    "mouse_action",
+    "keyboard_action",
+    "scroll_screen",
+    "window_control",
+    "launch_app",
+    "close_app",
+    "run_terminal_command",
+    "fs_write",
+    "fs_mkdir",
+    "fs_copy_or_move",
+    "fs_delete",
+    "organize_folder",
+    "browser_automate",
+    "install_app_winget",
+}
+
+
+def is_pc_control_armed() -> bool:
+    prefs = storage.get_preferences()
+    return prefs.get("pc_control_armed", "true").lower() == "true"
+
+
+def set_pc_control_armed(armed: bool) -> bool:
+    storage.set_preference("pc_control_armed", "true" if armed else "false")
+    storage.log_activity("safety", f"PC Control {'ARMED' if armed else 'DISARMED (Safe Mode)'}")
+    return armed
+
+
+def register_process(proc: subprocess.Popen[Any]) -> None:
+    with _PROC_LOCK:
+        _ACTIVE_PROCS.add(proc)
+
+
+def unregister_process(proc: subprocess.Popen[Any]) -> None:
+    with _PROC_LOCK:
+        _ACTIVE_PROCS.discard(proc)
+
+
+def get_job_cancel_event(job_id: str) -> threading.Event:
+    with _PROC_LOCK:
+        ev = _JOB_CANCEL_EVENTS.get(job_id)
+        if ev is None:
+            ev = threading.Event()
+            _JOB_CANCEL_EVENTS[job_id] = ev
+        return ev
+
+
+def cancel_job(job_id: str) -> bool:
+    ev = get_job_cancel_event(job_id)
+    ev.set()
+    job = storage.get_job(job_id)
+    if job and job["status"] in {"queued", "running", "waiting_approval"}:
+        storage.update_job(job_id, status="cancelled", error_text="Cancelled by user")
+        storage.log_activity("job_cancel", f"Cancelled job {job_id}: {job['title']}", "warn")
+        return True
+    return False
+
+
+def is_aborted(job_id: str | None = None) -> bool:
+    if EMERGENCY_STOP_EVENT.is_set():
+        return True
+    if job_id and get_job_cancel_event(job_id).is_set():
+        return True
+    return False
+
+
+def trigger_emergency_stop() -> dict[str, Any]:
+    """Immediately halt active execution loops, terminate child processes, and mark running jobs cancelled."""
+    EMERGENCY_STOP_EVENT.set()
+    killed = 0
+    with _PROC_LOCK:
+        for ev in _JOB_CANCEL_EVENTS.values():
+            ev.set()
+        for proc in list(_ACTIVE_PROCS):
+            try:
+                proc.kill()
+                killed += 1
+            except Exception:
+                pass
+        _ACTIVE_PROCS.clear()
+
+    cancelled_jobs = 0
+    for job in storage.list_jobs(limit=30):
+        if job["status"] in {"queued", "running", "waiting_approval"}:
+            storage.update_job(job["id"], status="cancelled", error_text="Emergency STOP triggered")
+            cancelled_jobs += 1
+
+    storage.log_activity("EMERGENCY_STOP", f"Halted {cancelled_jobs} jobs and {killed} processes", "warn")
+    return {"stopped": True, "killed_processes": killed, "cancelled_jobs": cancelled_jobs}
+
+
+def clear_emergency_stop() -> None:
+    EMERGENCY_STOP_EVENT.clear()
+
+
+def is_protected_path(target: Path) -> bool:
+    resolved = str(target.resolve()).lower()
+    if any(part in resolved for part in _PROTECTED_SYSTEM_PARTS):
+        return True
+    if target.name.lower() in {".env", "id_rsa", "id_ed25519"}:
+        return True
+    return False
+
+
+def assess_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
+    """Return (decision, reason) where decision is 'allow', 'block', or 'require_approval'."""
+    if tool_name in _PC_CONTROL_TOOLS and not is_pc_control_armed():
+        return (
+            "block",
+            "PC Control is currently disarmed (Safe Read-Only Mode). Enable PC Control in the top HUD bar to execute desktop, file-write, or terminal actions.",
+        )
+
+    if tool_name == "fs_delete":
+        return ("require_approval", f"Confirm permanent deletion of '{args.get('path', '')}'.")
+
+    if tool_name == "close_app":
+        return ("require_approval", f"Confirm closing application '{args.get('process_name', '')}' (unsaved work could be lost).")
+
+    if tool_name == "install_app_winget":
+        return ("require_approval", f"Confirm installing package '{args.get('package_id_or_name', '')}' via winget.")
+
+    if tool_name == "organize_folder" and not bool(args.get("dry_run", True)):
+        return ("require_approval", f"Confirm moving and organizing files inside '{args.get('folder_path', '')}'.")
+
+    if tool_name == "run_terminal_command":
+        cmd = str(args.get("command", ""))
+        if _DESTRUCTIVE_CMD_RE.search(cmd):
+            return ("require_approval", f"Potentially destructive or system-modifying command requires confirmation: `{cmd}`")
+
+    if tool_name in {"fs_write", "fs_copy_or_move"}:
+        for key in ("path", "dst", "src"):
+            val = args.get(key)
+            if val:
+                p = Path(os.path.expandvars(str(val))).expanduser()
+                if is_protected_path(p):
+                    return ("block", f"Access denied: '{p}' is a protected system or credential path.")
+
+    if tool_name == "browser_automate":
+        raw_steps = str(args.get("steps_json", "")) + " " + str(args.get("url", ""))
+        if _SENSITIVE_BROWSER_ACTION_RE.search(raw_steps):
+            return ("require_approval", "Browser workflow involves a potentially irreversible transaction, message, or publication.")
+
+    return ("allow", "")

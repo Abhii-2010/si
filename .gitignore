@@ -1,0 +1,26 @@
+# Secrets & Environment variables
+.env
+.env.local
+
+# SI Persistent Local Data
+si_data/
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Python
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

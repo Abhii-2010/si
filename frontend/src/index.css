@@ -1,0 +1,64 @@
+* {
+    box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+    min-height: 100%;
+    margin: 0;
+}
+
+body {
+    background: #050507;
+}
+
+.demo-app {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    background: #050507;
+    color: #fff;
+}
+
+.demo-controls {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 0 16px 12px;
+    background: #050507;
+}
+
+.demo-controls button {
+    border: 1px solid #422027;
+    border-radius: 999px;
+    background: #10090c;
+    color: #e7c7cc;
+    padding: 9px 15px;
+    text-transform: capitalize;
+    cursor: pointer;
+    transition: background .2s, border-color .2s, transform .2s;
+}
+
+.demo-controls button:hover {
+    transform: translateY(-1px);
+    border-color: #ff4a60;
+}
+
+.demo-controls button.active {
+    background: #3a0b15;
+    border-color: #ff344b;
+    color: white;
+    box-shadow: 0 0 20px #ff263d22;
+}
+
+.demo-hint {
+    text-align: center;
+    margin: 0;
+    padding: 0 16px 26px;
+    color: #79656a;
+    font: 12px system-ui, sans-serif;
+}

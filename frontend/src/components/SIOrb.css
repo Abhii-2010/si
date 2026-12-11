@@ -1,0 +1,415 @@
+/* SI Orb — pure CSS, no animation libraries or image assets required. */
+.si-orb-scene {
+  --si-red: #000000;
+  --si-hot: #000000;
+  --si-deep: #3e0610;
+  --si-size: clamp(140px, 16vw, 220px);
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 14px;
+  width: auto;
+  min-height: auto;
+  overflow: visible;
+  position: relative;
+  isolation: isolate;
+  color: #fff;
+  background: transparent;
+}
+
+.si-orb-scene::before,
+.si-orb-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.si-orb-scene::before {
+  opacity: .35;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent 100%),
+    radial-gradient(1px 1px at 82% 22%, #ffabb2 50%, transparent 100%),
+    radial-gradient(1px 1px at 73% 79%, #fff 50%, transparent 100%),
+    radial-gradient(1px 1px at 23% 72%, #ff5c6a 50%, transparent 100%),
+    radial-gradient(1px 1px at 49% 12%, #fff 50%, transparent 100%),
+    radial-gradient(1px 1px at 91% 56%, #ffabb2 50%, transparent 100%),
+    radial-gradient(1px 1px at 7% 52%, #fff 50%, transparent 100%);
+  background-size: 370px 290px;
+  animation: si-stars-drift 38s linear infinite;
+}
+
+.si-orb-scene::after {
+  opacity: .18;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, rgba(255, 255, 255, .025) 4px);
+  mix-blend-mode: screen;
+}
+
+.si-orb-button {
+  appearance: none;
+  position: relative;
+  display: block;
+  width: var(--si-size);
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  isolation: isolate;
+  filter: drop-shadow(0 0 24px rgba(255, 20, 50, .16));
+  -webkit-tap-highlight-color: transparent;
+}
+
+.si-orb-button:focus-visible {
+  outline: 2px solid rgba(255, 110, 130, .9);
+  outline-offset: 14px;
+}
+
+.si-orb-aura {
+  position: absolute;
+  inset: -13%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 25, 55, .17), rgba(116, 0, 25, .07) 42%, transparent 69%);
+  filter: blur(18px);
+  animation: si-aura 5.4s ease-in-out infinite;
+}
+
+.si-orb-halo {
+  position: absolute;
+  inset: 7%;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 74, 92, .22);
+  box-shadow: 0 0 20px rgba(255, 15, 50, .08), inset 0 0 22px rgba(255, 15, 50, .08);
+}
+
+.si-orb-halo-one {
+  animation: si-halo 8s ease-in-out infinite;
+}
+
+.si-orb-halo-two {
+  inset: 15%;
+  border-color: rgba(255, 105, 118, .2);
+  animation: si-halo 11s ease-in-out infinite reverse;
+}
+
+.si-orb-ring {
+  position: absolute;
+  inset: 5%;
+  border: 1px solid rgba(255, 76, 93, .34);
+  border-left-color: rgba(255, 76, 93, .03);
+  border-right-color: rgba(255, 76, 93, .12);
+  border-radius: 50%;
+  box-shadow: 0 0 13px rgba(255, 25, 50, .08);
+}
+
+.si-orb-ring-one {
+  animation: si-rotate 19s linear infinite;
+}
+
+.si-orb-ring-two {
+  inset: 11%;
+  border-style: dashed;
+  border-color: rgba(255, 105, 120, .28);
+  animation: si-rotate 27s linear infinite reverse;
+}
+
+.si-orb-ring-three {
+  inset: 20%;
+  border-color: rgba(255, 32, 64, .22);
+  transform: rotateX(65deg);
+  animation: si-rotate 13s linear infinite;
+}
+
+.si-orb-smoke {
+  position: absolute;
+  inset: 16%;
+  border-radius: 42% 58% 56% 44% / 47% 39% 61% 53%;
+  filter: blur(1px);
+  mix-blend-mode: screen;
+  opacity: .72;
+  background:
+    conic-gradient(from 20deg, transparent 0 8%, rgba(255, 35, 60, .85) 13%, transparent 22%,
+      rgba(104, 5, 25, .8) 31%, transparent 43%, rgba(255, 80, 88, .62) 52%,
+      transparent 64%, rgba(130, 8, 28, .72) 76%, transparent 88%);
+  mask-image: radial-gradient(ellipse, #000 23%, rgba(0, 0, 0, .9) 43%, transparent 70%);
+  -webkit-mask-image: radial-gradient(ellipse, #000 23%, rgba(0, 0, 0, .9) 43%, transparent 70%);
+}
+
+.si-orb-smoke-one {
+  animation: si-smoke 10s ease-in-out infinite;
+}
+
+.si-orb-smoke-two {
+  inset: 21%;
+  opacity: .56;
+  filter: blur(5px);
+  background: conic-gradient(from 190deg, transparent 0 10%, rgba(255, 100, 112, .7), transparent 27%, rgba(120, 0, 22, .9), transparent 61%, rgba(255, 35, 58, .8), transparent 80%);
+  animation: si-smoke 13s ease-in-out infinite reverse;
+}
+
+.si-orb-smoke-three {
+  inset: 25%;
+  opacity: .45;
+  filter: blur(9px);
+  background: conic-gradient(from 70deg, transparent, rgba(255, 32, 58, .8), transparent 38%, rgba(255, 110, 120, .65), transparent 75%);
+  animation: si-smoke 8s ease-in-out infinite;
+}
+
+.si-orb-core {
+  position: absolute;
+  inset: 29%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 37% 31%, rgba(255, 228, 230, .98) 0, rgba(255, 115, 125, .95) 4%, rgba(255, 35, 59, .9) 13%, rgba(105, 0, 24, .96) 39%, rgba(12, 2, 7, .98) 70%),
+    #170008;
+  box-shadow:
+    0 0 12px rgba(255, 47, 68, .72),
+    0 0 35px rgba(255, 20, 45, .48),
+    0 0 82px rgba(255, 0, 40, .25),
+    inset -12px -12px 28px rgba(0, 0, 0, .86),
+    inset 5px 5px 15px rgba(255, 143, 151, .5);
+  animation: si-core 4.8s ease-in-out infinite;
+}
+
+.si-orb-core::before {
+  content: "";
+  position: absolute;
+  inset: -15%;
+  border-radius: inherit;
+  background: conic-gradient(from 0deg, transparent, rgba(255, 60, 80, .5), transparent 30%, rgba(255, 125, 135, .3), transparent 70%);
+  filter: blur(8px);
+  animation: si-rotate 7s linear infinite;
+}
+
+.si-orb-core-glint {
+  position: absolute;
+  top: 13%;
+  left: 22%;
+  width: 30%;
+  height: 14%;
+  border-radius: 50%;
+  background: rgba(255, 226, 228, .65);
+  filter: blur(9px);
+  transform: rotate(-35deg);
+}
+
+.si-orb-scan {
+  position: absolute;
+  inset: 24%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, transparent 44%, rgba(255, 91, 105, .28) 49%, rgba(255, 220, 223, .72) 50%, rgba(255, 45, 65, .22) 51%, transparent 57%);
+  filter: blur(2px);
+  opacity: .6;
+  animation: si-scan 5.5s ease-in-out infinite;
+  mask-image: radial-gradient(circle, #000 0 60%, transparent 72%);
+  -webkit-mask-image: radial-gradient(circle, #000 0 60%, transparent 72%);
+}
+
+.si-orb-speck {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #ffb1b8;
+  box-shadow: 0 0 9px 3px rgba(255, 44, 66, .6);
+}
+
+.si-speck-one {
+  top: 18%;
+  left: 27%;
+  animation: si-float 4s ease-in-out infinite;
+}
+
+.si-speck-two {
+  top: 31%;
+  right: 14%;
+  animation: si-float 5s ease-in-out infinite reverse;
+}
+
+.si-speck-three {
+  bottom: 20%;
+  left: 21%;
+  animation: si-float 4.8s ease-in-out infinite .5s;
+}
+
+.si-speck-four {
+  right: 25%;
+  bottom: 14%;
+  animation: si-float 6s ease-in-out infinite 1s;
+}
+
+.si-orb-caption {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 500 11px/1.2 Inter, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: .26em;
+  color: rgba(255, 218, 222, .72);
+  text-transform: uppercase;
+}
+
+.si-orb-name {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: .42em;
+  text-shadow: 0 0 18px rgba(255, 30, 55, .75);
+}
+
+.si-orb-divider {
+  color: #ff344b;
+}
+
+.si-orb-status {
+  min-width: 88px;
+}
+
+.si-orb-scene[data-state="listening"] .si-orb-aura {
+  animation-duration: 1.8s;
+  opacity: 1;
+}
+
+.si-orb-scene[data-state="listening"] .si-orb-ring {
+  border-color: rgba(255, 100, 120, .72);
+  animation-duration: 5s;
+}
+
+.si-orb-scene[data-state="listening"] .si-orb-core {
+  animation-duration: 1.7s;
+}
+
+.si-orb-scene[data-state="thinking"] .si-orb-smoke {
+  animation-duration: 3s;
+}
+
+.si-orb-scene[data-state="thinking"] .si-orb-ring-one {
+  animation-duration: 3s;
+}
+
+.si-orb-scene[data-state="thinking"] .si-orb-scan {
+  animation-duration: 1.7s;
+  opacity: .95;
+}
+
+.si-orb-scene[data-state="speaking"] .si-orb-core {
+  transform: scale(calc(1 + var(--audio-level) * .1));
+  filter: brightness(calc(1 + var(--audio-level) * .45));
+  animation-duration: 1.3s;
+}
+
+.si-orb-scene[data-state="speaking"] .si-orb-aura {
+  transform: scale(calc(1 + var(--audio-level) * .13));
+  opacity: calc(.65 + var(--audio-level) * .35);
+}
+
+@keyframes si-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes si-smoke {
+
+  0%,
+  100% {
+    transform: rotate(0deg) scale(.94);
+    border-radius: 42% 58% 56% 44% / 47% 39% 61% 53%;
+  }
+
+  50% {
+    transform: rotate(180deg) scale(1.08);
+    border-radius: 58% 42% 43% 57% / 55% 62% 38% 45%;
+  }
+}
+
+@keyframes si-aura {
+
+  0%,
+  100% {
+    transform: scale(.92);
+    opacity: .6;
+  }
+
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes si-halo {
+
+  0%,
+  100% {
+    transform: scale(.98);
+    opacity: .55;
+  }
+
+  50% {
+    transform: scale(1.035);
+    opacity: 1;
+  }
+}
+
+@keyframes si-core {
+
+  0%,
+  100% {
+    transform: scale(.97);
+  }
+
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes si-scan {
+
+  0%,
+  100% {
+    transform: translateY(-20%) rotate(0deg);
+    opacity: .25;
+  }
+
+  50% {
+    transform: translateY(20%) rotate(8deg);
+    opacity: .8;
+  }
+}
+
+@keyframes si-float {
+
+  0%,
+  100% {
+    transform: translate(0, 0);
+    opacity: .35;
+  }
+
+  50% {
+    transform: translate(8px, -12px);
+    opacity: 1;
+  }
+}
+
+@keyframes si-stars-drift {
+  to {
+    background-position: 370px 290px;
+  }
+}
+
+.si-reduced-motion *,
+.si-reduced-motion *::before,
+.si-reduced-motion *::after {
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+
+@media (max-width: 560px) {
+  .si-orb-scene {
+    --si-size: min(82vw, 360px);
+    min-height: 360px;
+    gap: 18px;
+  }
+}
