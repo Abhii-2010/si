@@ -21,6 +21,12 @@ _REASONING_RE = re.compile(
     r"\b(research|compare|pdf|report|plan|architect|analyze|workflow|multi-step|briefing|summarize|explain in detail|strategy)\b",
     re.IGNORECASE,
 )
+_APP_LAUNCH_RE = re.compile(
+    r"^(?:(?:hey\\s+)?si[\\s,:-]*)?(?:(?:please|kindly|can you|could you|abhi|jaldi|zara|mera|meri|mere)\\s+)*"
+    r"(?:open|launch|start|run)\\s+.+|"
+    r"^(?:(?:hey\\s+)?si[\\s,:-]*)?(?:(?:mera|meri|mere|please|abhi|jaldi|zara)\\s+)*.+\\s+(?:ko\\s+)?(?:kholo|khol\\s+do|khol|chalao|chala\\s+do|start\\s+karo|start\\s+kar)[.!?]*$",
+    re.IGNORECASE,
+)
 _LOCAL_OP_RE = re.compile(
     r"\b(open|launch|start|close|click|mouse|type|press|hotkey|scroll|window|minimize|maximize|focus|"
     r"file|folder|dir|downloads|desktop|documents|move|copy|rename|organize|delete|clipboard|"
@@ -76,6 +82,8 @@ def classify_task_intent(prompt: str) -> str:
     clean = prompt.strip()
     if _VISION_RE.search(clean):
         return "vision"
+    if _APP_LAUNCH_RE.search(clean):
+        return "app_launch"
     if _CODING_RE.search(clean):
         return "coding"
     if _REASONING_RE.search(clean) or len(clean) > 150:
@@ -167,6 +175,12 @@ def build_execution_plan(
     # - Simple / Local computer operations -> Local Qwen first, Gemini fallback
     # - Complex reasoning / Complex coding / Vision -> Strongest Cloud Gemini first, Local Qwen fallback
     if not gemini_ok:
+        targets.extend(_local_candidates())
+    elif intent == "app_launch":
+        # For app launches, deterministic local execution has already handled
+        # clear commands. If interpretation is still needed, ask Gemini first;
+        # the actual Windows action remains the local launch_app tool.
+        targets.extend(_cloud_candidates(GEMINI_FAST_CHAIN))
         targets.extend(_local_candidates())
     elif intent in {"simple", "local_op"}:
         if ollama_ok:
