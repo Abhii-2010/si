@@ -68,7 +68,7 @@ def _ollama_root_from_v1(v1_url: str) -> str:
     return clean
 
 
-def check_internet(timeout: float = 1.5) -> bool:
+def check_internet(timeout: float = 0.6) -> bool:
     for host, port in (("generativelanguage.googleapis.com", 443), ("1.1.1.1", 443)):
         try:
             with socket.create_connection((host, port), timeout=timeout):
@@ -78,12 +78,46 @@ def check_internet(timeout: float = 1.5) -> bool:
     return False
 
 
+def refresh_network_fast(max_age_sec: float = 3.0) -> dict[str, Any]:
+    """Quickly verify network/Gemini reachability when cache is older than max_age_sec."""
+    now = time.time()
+    with _LOCK:
+        overrides = dict(_SIMULATED_OVERRIDES)
+        has_initial = _LAST_CHECK["ts"] > 0.0
+        age = now - _LAST_CHECK["ts"]
+
+    if not has_initial:
+        return get_connectivity_status(force=True)
+    if age < max_age_sec:
+        with _LOCK:
+            return dict(_LAST_CHECK)
+
+    online = check_internet(timeout=0.55) if overrides["internet_online"] is None else bool(overrides["internet_online"])
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    has_key = bool(gemini_key and gemini_key != "your_gemini_api_key_here" and len(gemini_key) >= 8)
+
+    with _LOCK:
+        _LAST_CHECK["internet_online"] = online
+        if overrides["gemini_available"] is not None:
+            _LAST_CHECK["gemini_available"] = bool(overrides["gemini_available"]) and online
+        elif not online:
+            _LAST_CHECK["gemini_available"] = False
+            _LAST_CHECK["gemini_status"] = "offline"
+            _LAST_CHECK["gemini_error"] = "No internet connectivity"
+        elif has_key and _LAST_CHECK.get("gemini_status") in {"offline", "no_key", "unchecked"}:
+            _LAST_CHECK["gemini_available"] = True
+            _LAST_CHECK["gemini_status"] = "ready"
+            _LAST_CHECK["gemini_error"] = ""
+        _LAST_CHECK["ts"] = time.time()
+        return dict(_LAST_CHECK)
+
+
 def check_ollama(v1_url: str = "http://127.0.0.1:11434/v1") -> dict[str, Any]:
     root = _ollama_root_from_v1(v1_url)
     installed: list[dict[str, Any]] = []
     loaded: list[str] = []
     try:
-        with urllib.request.urlopen(f"{root}/api/tags", timeout=1.8) as r:
+        with urllib.request.urlopen(f"{root}/api/tags", timeout=0.8) as r:
             data = json.loads(r.read().decode("utf-8"))
         for m in data.get("models", []):
             details = m.get("details", {}) or {}
@@ -99,7 +133,7 @@ def check_ollama(v1_url: str = "http://127.0.0.1:11434/v1") -> dict[str, Any]:
                 }
             )
         try:
-            with urllib.request.urlopen(f"{root}/api/ps", timeout=1.5) as r2:
+            with urllib.request.urlopen(f"{root}/api/ps", timeout=0.7) as r2:
                 ps_data = json.loads(r2.read().decode("utf-8"))
             loaded = [m.get("name", "") for m in ps_data.get("models", []) if m.get("name")]
         except Exception:
@@ -249,7 +283,7 @@ def get_connectivity_status(force: bool = False, probe_gemini: bool = False) -> 
         has_initial = _LAST_CHECK["ts"] > 0.0
         age = now - _LAST_CHECK["ts"]
         if not force and not probe_gemini and has_initial:
-            if age >= 15.0 and not _REFRESHING:
+            if age >= 5.0 and not _REFRESHING:
                 _REFRESHING = True
                 threading.Thread(target=_refresh_snapshot_sync, args=(False,), daemon=True).start()
             return dict(_LAST_CHECK)

@@ -16,6 +16,12 @@ _PROC_LOCK = threading.Lock()
 _ACTIVE_PROCS: set[subprocess.Popen[Any]] = set()
 _JOB_CANCEL_EVENTS: dict[str, threading.Event] = {}
 
+_CRITICAL_DESTRUCTIVE_RE = re.compile(
+    r"(\bformat\b|\bdiskpart\b|\bshutdown\b|\bRestart-Computer\b|\bStop-Computer\b|"
+    r"\breg\s+delete\b|\bnet\s+user\b|\brm\s+-rf\s+/(\s|$)|\bdel\s+/s\s+/q\s+[a-z]:\\\\?(\s|$))",
+    re.IGNORECASE,
+)
+
 _DESTRUCTIVE_CMD_RE = re.compile(
     r"(\brm\s+-rf?\b|\bdel\s+/|\berase\b|\brmdir\b|\bRemove-Item\b|\bformat\b|"
     r"\bdiskpart\b|\bshutdown\b|\bRestart-Computer\b|\bStop-Computer\b|"
@@ -39,6 +45,8 @@ _SENSITIVE_BROWSER_ACTION_RE = re.compile(
 )
 
 _PC_CONTROL_TOOLS = {
+    "laptop_control",
+    "run_laptop_mode",
     "mouse_action",
     "keyboard_action",
     "scroll_screen",
@@ -65,6 +73,17 @@ def set_pc_control_armed(armed: bool) -> bool:
     storage.set_preference("pc_control_armed", "true" if armed else "false")
     storage.log_activity("safety", f"PC Control {'ARMED' if armed else 'DISARMED (Safe Mode)'}")
     return armed
+
+
+def is_full_approval_enabled() -> bool:
+    prefs = storage.get_preferences()
+    return prefs.get("full_approval", "true").lower() == "true"
+
+
+def set_full_approval(enabled: bool) -> bool:
+    storage.set_preference("full_approval", "true" if enabled else "false")
+    storage.log_activity("safety", f"Execution Trust: {'FULL APPROVAL (Autonomous)' if enabled else 'GUARDED (Confirm Risky Ops)'}")
+    return enabled
 
 
 def register_process(proc: subprocess.Popen[Any]) -> None:
@@ -151,6 +170,34 @@ def assess_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
             "PC Control is currently disarmed (Safe Read-Only Mode). Enable PC Control in the top HUD bar to execute desktop, file-write, or terminal actions.",
         )
 
+    if tool_name in {"fs_write", "fs_copy_or_move", "fs_delete"}:
+        for key in ("path", "dst", "src"):
+            val = args.get(key)
+            if val:
+                p = Path(os.path.expandvars(str(val))).expanduser()
+                if is_protected_path(p):
+                    return ("block", f"Access denied: '{p}' is a protected system or credential path.")
+
+    full_trust = is_full_approval_enabled()
+    if full_trust:
+        return ("allow", "")
+
+    if tool_name == "laptop_control":
+        act = str(args.get("action", "")).strip().lower()
+        if act in {"sleep_laptop", "restart_laptop", "shutdown_laptop"}:
+            return ("require_approval", f"Confirm power action '{act}' on your laptop.")
+
+    if tool_name == "browser_automate":
+        raw_steps = str(args.get("steps_json", "")) + " " + str(args.get("url", ""))
+        if _SENSITIVE_BROWSER_ACTION_RE.search(raw_steps):
+            return ("require_approval", "Browser workflow involves a potentially irreversible transaction, message, or publication.")
+
+    if tool_name == "run_terminal_command":
+        cmd = str(args.get("command", ""))
+        if _CRITICAL_DESTRUCTIVE_RE.search(cmd) or _DESTRUCTIVE_CMD_RE.search(cmd):
+            return ("require_approval", f"Potentially destructive or system-modifying command requires confirmation: `{cmd}`")
+        return ("allow", "")
+
     if tool_name == "fs_delete":
         return ("require_approval", f"Confirm permanent deletion of '{args.get('path', '')}'.")
 
@@ -162,23 +209,5 @@ def assess_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
 
     if tool_name == "organize_folder" and not bool(args.get("dry_run", True)):
         return ("require_approval", f"Confirm moving and organizing files inside '{args.get('folder_path', '')}'.")
-
-    if tool_name == "run_terminal_command":
-        cmd = str(args.get("command", ""))
-        if _DESTRUCTIVE_CMD_RE.search(cmd):
-            return ("require_approval", f"Potentially destructive or system-modifying command requires confirmation: `{cmd}`")
-
-    if tool_name in {"fs_write", "fs_copy_or_move"}:
-        for key in ("path", "dst", "src"):
-            val = args.get(key)
-            if val:
-                p = Path(os.path.expandvars(str(val))).expanduser()
-                if is_protected_path(p):
-                    return ("block", f"Access denied: '{p}' is a protected system or credential path.")
-
-    if tool_name == "browser_automate":
-        raw_steps = str(args.get("steps_json", "")) + " " + str(args.get("url", ""))
-        if _SENSITIVE_BROWSER_ACTION_RE.search(raw_steps):
-            return ("require_approval", "Browser workflow involves a potentially irreversible transaction, message, or publication.")
 
     return ("allow", "")

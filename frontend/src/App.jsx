@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import SIOrb from "./components/SIOrb";
-import SIAnimatedAIWallpaper from "./components/SIAnimatedAIWallpaper";
+import AgentMeshCanvas from "./components/AgentMeshCanvas";
 import MarkdownView from "./components/MarkdownView";
 import CommandCenterDrawer from "./components/CommandCenterDrawer";
 import ProviderSettingsModal from "./components/ProviderSettingsModal";
@@ -15,9 +14,17 @@ const API_BASE =
 const QUICK_PROMPTS = [
   "Morning Briefing",
   "System performance check karo",
-  "Capture my screen",
   "Meri latest PDF find kar",
-  "Chrome kholo",
+  "Capture my screen",
+];
+
+const QUICK_LAPTOP_MACROS = [
+  { label: "Focus", payload: { mode: "focus" } },
+  { label: "Night", payload: { mode: "night" } },
+  { label: "Mute", payload: { action: "mute" } },
+  { label: "Bright 70%", payload: { action: "set_brightness", value: "70" } },
+  { label: "Clean PC", payload: { mode: "clean" } },
+  { label: "Lock", payload: { action: "lock_screen" } },
 ];
 
 function formatTime(isoOrDate) {
@@ -44,21 +51,18 @@ export default function App() {
   const [audioLevel, setAudioLevel] = useState(0);
   const [inputText, setInputText] = useState("");
   const [theme, setTheme] = useState(() => localStorage.getItem("si_theme") || "dark");
+  const [chatExpanded, setChatExpanded] = useState(true);
 
-  const [conversation, setConversation] = useState([
-    {
-      sender: "si",
-      text: "SI Personal Computer Operator online. Desktop control, memory, browser automation, and multi-model routing are armed.",
-      time: formatTime(),
-      actions: [],
-      model: "si-core",
-    },
-  ]);
-
+  const [conversation, setConversation] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [notes, setNotes] = useState([]);
   const [routines, setRoutines] = useState([]);
   const [memories, setMemories] = useState([]);
+  const [brainData, setBrainData] = useState({
+    stats: { skills_count: 0, lessons_count: 0, episodes_trained: 0, success_rate: 100, avg_confidence: 0, time_bucket: "" },
+    skills: [],
+    lessons: [],
+  });
   const [jobs, setJobs] = useState([]);
   const [approvals, setApprovals] = useState([]);
   const [files, setFiles] = useState({ outputs: [], screenshots: [] });
@@ -70,8 +74,8 @@ export default function App() {
 
   const [operationMode, setOperationMode] = useState("automatic");
   const [preferredProvider, setPreferredProvider] = useState("auto");
-  const [localModel, setLocalModel] = useState("qwen3:4b");
-  const [cloudModel, setCloudModel] = useState("gemini-3.5-flash");
+  const [localModel, setLocalModel] = useState("auto");
+  const [cloudModel, setCloudModel] = useState("auto");
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState("http://127.0.0.1:11434/v1");
   const [openaiCompatUrl, setOpenaiCompatUrl] = useState("");
   const [openaiCompatModel, setOpenaiCompatModel] = useState("");
@@ -80,11 +84,12 @@ export default function App() {
   const [liveStatus, setLiveStatus] = useState("");
   const [liveTools, setLiveTools] = useState([]);
   const [streamingText, setStreamingText] = useState("");
+  const [toastMsg, setToastMsg] = useState("");
 
   const [isVoiceActive, setIsVoiceActive] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(true);
-  const [voiceMode, setVoiceMode] = useState("manual"); // "manual" | "handsfree" | "wakeword"
+  const [voiceMode, setVoiceMode] = useState("manual");
   const [voiceId, setVoiceId] = useState("ava");
   const [voiceSpeed, setVoiceSpeed] = useState(0.94);
   const [recognitionLanguage, setRecognitionLanguage] = useState("auto");
@@ -94,25 +99,32 @@ export default function App() {
   const [whisperReady, setWhisperReady] = useState(false);
   const [piperReady, setPiperReady] = useState({ english: false, hindi: false });
   const [voicePresets, setVoicePresets] = useState([
-    { id: "ava", label: "Ava / Swara / Neerja — Warm & Soft Female (Recommended)" },
-    { id: "emma", label: "Emma — Gentle & Natural Female" },
-    { id: "jenny", label: "Jenny — Friendly & Conversational" },
-    { id: "sonia", label: "Sonia — Soft British Female" },
+    { id: "ava", label: "Ava / Swara / Neerja — Warm & Soft Female" },
+    { id: "emma", label: "Emma — Gentle & Natural" },
     { id: "andrew", label: "Andrew / Madhur — Calm Male" },
   ]);
 
   const [pcControlArmed, setPcControlArmed] = useState(true);
-  const [toolCount, setToolCount] = useState(42);
+  const [fullApproval, setFullApproval] = useState(true);
+  const [decidingApprovalId, setDecidingApprovalId] = useState("");
+  const [toolCount, setToolCount] = useState(44);
+  const [activeModel, setActiveModel] = useState("si-operator:latest");
   const [preferredModel, setPreferredModel] = useState("auto");
-  const [activeModel, setActiveModel] = useState("qwen3:4b");
+  const [availableModels, setAvailableModels] = useState([
+    "auto",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
+    "local",
+  ]);
   const [hasServerKey, setHasServerKey] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
-  const [apiErrorMessage, setApiErrorMessage] = useState("");
 
   const [showSettings, setShowSettings] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
   const [showCommandCenter, setShowCommandCenter] = useState(false);
-  const [expandedActionsKey, setExpandedActionsKey] = useState(null);
+  const [expandedToolsMsgIdx, setExpandedToolsMsgIdx] = useState(null);
 
   const recognitionRef = useRef(null);
   const audioIntervalRef = useRef(null);
@@ -137,56 +149,36 @@ export default function App() {
   const audioAnimRef = useRef(0);
   const audioCtxRef = useRef(null);
 
-  useEffect(() => {
-    voiceModeRef.current = voiceMode;
-  }, [voiceMode]);
-
-  useEffect(() => {
-    ttsEnabledRef.current = ttsEnabled;
-  }, [ttsEnabled]);
-
-  useEffect(() => {
-    voiceIdRef.current = voiceId;
-  }, [voiceId]);
-
-  useEffect(() => {
-    voiceSpeedRef.current = voiceSpeed;
-  }, [voiceSpeed]);
-
-  useEffect(() => {
-    connectivityRef.current = connectivity;
-  }, [connectivity]);
-
-  useEffect(() => {
-    voiceLanguageRef.current = voiceLanguage;
-  }, [voiceLanguage]);
-
-  useEffect(() => {
-    recognitionLanguageRef.current = recognitionLanguage;
-  }, [recognitionLanguage]);
-
-  useEffect(() => {
-    sttEngineRef.current = sttEngine;
-  }, [sttEngine]);
-
-  useEffect(() => {
-    whisperReadyRef.current = whisperReady;
-  }, [whisperReady]);
+  useEffect(() => { voiceModeRef.current = voiceMode; }, [voiceMode]);
+  useEffect(() => { ttsEnabledRef.current = ttsEnabled; }, [ttsEnabled]);
+  useEffect(() => { voiceIdRef.current = voiceId; }, [voiceId]);
+  useEffect(() => { voiceSpeedRef.current = voiceSpeed; }, [voiceSpeed]);
+  useEffect(() => { connectivityRef.current = connectivity; }, [connectivity]);
+  useEffect(() => { voiceLanguageRef.current = voiceLanguage; }, [voiceLanguage]);
+  useEffect(() => { recognitionLanguageRef.current = recognitionLanguage; }, [recognitionLanguage]);
+  useEffect(() => { sttEngineRef.current = sttEngine; }, [sttEngine]);
+  useEffect(() => { whisperReadyRef.current = whisperReady; }, [whisperReady]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("si_theme", theme);
   }, [theme]);
 
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((cur) => (cur === msg ? "" : cur)), 2600);
+  }, []);
+
   const syncDashboardData = useCallback(async () => {
     try {
-      const [histRes, taskRes, noteRes, routRes, memRes, jobRes, appRes, fileRes, actRes, insRes] =
+      const [histRes, taskRes, noteRes, routRes, memRes, brainRes, jobRes, appRes, fileRes, actRes, insRes] =
         await Promise.all([
           fetch(`${API_BASE}/api/history`),
           fetch(`${API_BASE}/api/tasks`),
           fetch(`${API_BASE}/api/notes`),
           fetch(`${API_BASE}/api/routines`),
           fetch(`${API_BASE}/api/memories`),
+          fetch(`${API_BASE}/api/brain/status`),
           fetch(`${API_BASE}/api/jobs`),
           fetch(`${API_BASE}/api/approvals`),
           fetch(`${API_BASE}/api/files`),
@@ -196,7 +188,7 @@ export default function App() {
 
       if (histRes.ok) {
         const h = await histRes.json();
-        if (Array.isArray(h.messages) && h.messages.length > 0) {
+        if (Array.isArray(h.messages)) {
           setConversation(
             h.messages.map((m) => ({
               sender: m.sender,
@@ -212,6 +204,7 @@ export default function App() {
       if (noteRes.ok) setNotes((await noteRes.json()).notes || []);
       if (routRes.ok) setRoutines((await routRes.json()).routines || []);
       if (memRes.ok) setMemories((await memRes.json()).memories || []);
+      if (brainRes.ok) setBrainData(await brainRes.json());
       if (jobRes.ok) setJobs((await jobRes.json()).jobs || []);
       if (appRes.ok) setApprovals((await appRes.json()).approvals || []);
       if (fileRes.ok) setFiles(await fileRes.json());
@@ -232,8 +225,11 @@ export default function App() {
         setBackendOnline(true);
         setHasServerKey(Boolean(data.has_api_key));
         if (data.model) setActiveModel(data.model);
-        if (data.active_provider) setActiveProvider(data.active_provider);
         if (data.preferred_model) setPreferredModel(data.preferred_model);
+        if (Array.isArray(data.available_models) && data.available_models.length > 0) {
+          setAvailableModels(data.available_models);
+        }
+        if (data.active_provider) setActiveProvider(data.active_provider);
         if (data.operation_mode) setOperationMode(data.operation_mode);
         if (data.preferred_provider) setPreferredProvider(data.preferred_provider);
         if (data.local_model) setLocalModel(data.local_model);
@@ -242,6 +238,7 @@ export default function App() {
         if (typeof data.openai_compat_url === "string") setOpenaiCompatUrl(data.openai_compat_url);
         if (typeof data.openai_compat_model === "string") setOpenaiCompatModel(data.openai_compat_model);
         if (typeof data.pc_control_armed === "boolean") setPcControlArmed(data.pc_control_armed);
+        if (typeof data.full_approval === "boolean") setFullApproval(data.full_approval);
         if (data.voice_id) setVoiceId(data.voice_id);
         if (typeof data.voice_speed === "number") setVoiceSpeed(data.voice_speed);
         if (Array.isArray(data.voice_presets)) setVoicePresets(data.voice_presets);
@@ -280,13 +277,37 @@ export default function App() {
     return () => clearInterval(interval);
   }, [checkBackend, syncDashboardData]);
 
+  const stopSpeech = useCallback(() => {
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioPlayerRef.current) {
+      try {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current.src = "";
+      } catch {
+        /* ignore */
+      }
+      audioPlayerRef.current = null;
+    }
+    if (audioAnimRef.current) {
+      cancelAnimationFrame(audioAnimRef.current);
+      audioAnimRef.current = 0;
+    }
+    window.speechSynthesis?.cancel();
+    if (audioIntervalRef.current) clearInterval(audioIntervalRef.current);
+    setAudioLevel(0);
+    setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
+  }, []);
+
   const submitAudioToWhisper = useCallback(async (wavBlob) => {
     if (!wavBlob || wavBlob.size < 2000) {
       setOrbState("idle");
       return;
     }
     setOrbState("thinking");
-    setLiveStatus("Transcribing speech locally (Whisper.cpp)...");
+    setLiveStatus("Listening via Whisper.cpp...");
     try {
       const langParam = encodeURIComponent(recognitionLanguageRef.current || "auto");
       const res = await fetch(`${API_BASE}/api/stt?lang=${langParam}`, {
@@ -302,7 +323,6 @@ export default function App() {
         setOrbState("idle");
         return;
       }
-
       if (voiceModeRef.current === "wakeword") {
         const wakeMatch = spoken.match(/\b(?:hey\s+si|hey\s+s\.?i\.?|jarvis|namaste\s+si)\b[,:]?\s*(.*)/i);
         if (!wakeMatch) {
@@ -318,7 +338,6 @@ export default function App() {
         if (handleSubmitRef.current) handleSubmitRef.current(cmd);
         return;
       }
-
       setInputText(spoken);
       if (handleSubmitRef.current) handleSubmitRef.current(spoken);
     } catch {
@@ -366,37 +385,11 @@ export default function App() {
     }
   }, [submitAudioToWhisper]);
 
-  const stopSpeech = useCallback(() => {
-    if (ttsAbortRef.current) {
-      ttsAbortRef.current.abort();
-      ttsAbortRef.current = null;
-    }
-    if (audioPlayerRef.current) {
-      try {
-        audioPlayerRef.current.pause();
-        audioPlayerRef.current.src = "";
-      } catch {
-        /* ignore */
-      }
-      audioPlayerRef.current = null;
-    }
-    if (audioAnimRef.current) {
-      cancelAnimationFrame(audioAnimRef.current);
-      audioAnimRef.current = 0;
-    }
-    window.speechSynthesis?.cancel();
-    if (audioIntervalRef.current) clearInterval(audioIntervalRef.current);
-    setAudioLevel(0);
-    setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-  }, []);
-
   const speakBrowserFallback = useCallback(
     (text) => {
       if (!window.speechSynthesis) {
         setOrbState("idle");
-        if (voiceModeRef.current !== "manual" && recognitionRef.current) {
-          setTimeout(startVoiceCapture, 350);
-        }
+        if (voiceModeRef.current !== "manual") setTimeout(startVoiceCapture, 350);
         return;
       }
       window.speechSynthesis.cancel();
@@ -421,17 +414,14 @@ export default function App() {
       setOrbState("speaking");
       if (audioIntervalRef.current) clearInterval(audioIntervalRef.current);
       audioIntervalRef.current = setInterval(() => {
-        const wave = 0.3 + Math.random() * 0.45 + Math.sin(Date.now() * 0.008) * 0.08;
-        setAudioLevel(Math.max(0, Math.min(1, wave)));
+        setAudioLevel(Math.max(0, Math.min(1, 0.3 + Math.random() * 0.45)));
       }, 80);
 
       const finish = () => {
         if (audioIntervalRef.current) clearInterval(audioIntervalRef.current);
         setAudioLevel(0);
         setOrbState("idle");
-        if (voiceModeRef.current !== "manual" && recognitionRef.current) {
-          setTimeout(startVoiceCapture, 400);
-        }
+        if (voiceModeRef.current !== "manual") setTimeout(startVoiceCapture, 400);
       };
 
       utterance.onend = finish;
@@ -445,9 +435,7 @@ export default function App() {
     async (text, overrideVoiceId, overrideSpeed, overrideVoiceLang) => {
       if (!ttsEnabledRef.current) {
         setOrbState("idle");
-        if (voiceModeRef.current !== "manual") {
-          setTimeout(startVoiceCapture, 350);
-        }
+        if (voiceModeRef.current !== "manual") setTimeout(startVoiceCapture, 350);
         return;
       }
 
@@ -508,8 +496,7 @@ export default function App() {
             const avg = dataArray.reduce((s, v) => s + v, 0) / dataArray.length;
             setAudioLevel(Math.max(0.08, Math.min(1, avg / 115)));
           } else {
-            const wave = 0.28 + Math.sin(Date.now() * 0.01) * 0.22 + Math.random() * 0.15;
-            setAudioLevel(Math.max(0, Math.min(1, wave)));
+            setAudioLevel(Math.max(0, Math.min(1, 0.28 + Math.sin(Date.now() * 0.01) * 0.22)));
           }
           audioAnimRef.current = requestAnimationFrame(updateMeter);
         };
@@ -521,9 +508,7 @@ export default function App() {
           if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
           setAudioLevel(0);
           setOrbState("idle");
-          if (voiceModeRef.current !== "manual" && recognitionRef.current) {
-            setTimeout(startVoiceCapture, 400);
-          }
+          if (voiceModeRef.current !== "manual") setTimeout(startVoiceCapture, 400);
         };
 
         audio.onplay = () => {
@@ -545,11 +530,10 @@ export default function App() {
     [speakBrowserFallback, startVoiceCapture, stopSpeech]
   );
 
-  // Initialize Speech Recognition (with Wake-Word support)
+  // Browser SpeechRecognition fallback
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) return;
-
     setVoiceSupported(true);
     const recognition = new SpeechRecognition();
     recognition.continuous = false;
@@ -562,13 +546,9 @@ export default function App() {
     };
 
     recognition.onresult = (event) => {
-      const transcript = Array.from(event.results)
-        .map((r) => r[0].transcript)
-        .join("");
+      const transcript = Array.from(event.results).map((r) => r[0].transcript).join("");
       voiceTranscriptRef.current = transcript;
-      if (voiceModeRef.current !== "wakeword") {
-        setInputText(transcript);
-      }
+      if (voiceModeRef.current !== "wakeword") setInputText(transcript);
     };
 
     recognition.onerror = () => {
@@ -592,7 +572,6 @@ export default function App() {
             handleSubmitRef.current(cmd);
             return;
           }
-          // Wake word spoken without command -> speak ready and re-listen
           speakResponse("Yes, Operator?");
           return;
         }
@@ -611,7 +590,7 @@ export default function App() {
     recognitionRef.current = recognition;
   }, [speakResponse, startVoiceCapture]);
 
-  // Global keyboard shortcuts
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -635,7 +614,7 @@ export default function App() {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [conversation, orbState]);
+  }, [conversation, streamingText, orbState]);
 
   const applySnapshot = (data) => {
     if (Array.isArray(data.tasks)) setTasks(data.tasks);
@@ -656,11 +635,11 @@ export default function App() {
       recognitionRef.current.stop();
     }
 
+    setChatExpanded(true);
     setConversation((prev) => [...prev, { sender: "user", text: query, time: formatTime() }]);
     setInputText("");
     setOrbState("thinking");
-    setApiErrorMessage("");
-    setLiveStatus("Analyzing directive...");
+    setLiveStatus("Dispatching...");
     setLiveTools([]);
     setStreamingText("");
 
@@ -675,9 +654,7 @@ export default function App() {
         signal: controller.signal,
       });
 
-      if (!res.ok || !res.body) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -691,9 +668,7 @@ export default function App() {
         buffer = lines.pop() || "";
 
         for (const block of lines) {
-          const dataLine = block
-            .split("\n")
-            .find((l) => l.startsWith("data: "));
+          const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
           if (!dataLine) continue;
           let ev;
           try {
@@ -708,14 +683,14 @@ export default function App() {
             setStreamingText((prev) => prev + (ev.delta || ""));
           } else if (ev.type === "tool_start") {
             setStreamingText("");
-            setLiveTools((prev) => [...prev, { tool: ev.tool, status: "running" }]);
-            setLiveStatus(`Executing ${ev.tool}...`);
+            setLiveTools((prev) => [...prev, { tool: ev.tool, args: ev.args || {}, status: "running" }]);
+            setLiveStatus(`Running ${ev.tool}...`);
           } else if (ev.type === "tool_result") {
             const act = ev.action;
             setLiveTools((prev) => {
               const copy = [...prev];
               const idx = copy.findIndex((x) => x.tool === act.tool && x.status === "running");
-              if (idx >= 0) copy[idx] = { ...act, status: act.ok ? "ok" : "err" };
+              if (idx >= 0) copy[idx] = { ...copy[idx], ...act, status: act.ok ? "ok" : "err" };
               else copy.push({ ...act, status: act.ok ? "ok" : "err" });
               return copy;
             });
@@ -743,16 +718,18 @@ export default function App() {
               },
             ]);
             fetch(`${API_BASE}/api/files`).then((r) => (r.ok ? r.json() : null)).then((f) => f && setFiles(f));
+            if (Array.isArray(ev.actions) && ev.actions.some((a) => a.tool === "switch_model")) {
+              checkBackend();
+            }
             speakResponse(ev.response);
           } else if (ev.type === "error") {
             applySnapshot(ev);
             setLiveStatus("");
             setLiveTools([]);
-            const errText = ev.error || "Execution error.";
-            setApiErrorMessage(errText);
+            setStreamingText("");
             setConversation((prev) => [
               ...prev,
-              { sender: "system-error", text: errText, time: formatTime() },
+              { sender: "system-error", text: ev.error || "Execution error.", time: formatTime() },
             ]);
             setOrbState("idle");
           }
@@ -762,25 +739,27 @@ export default function App() {
       if (err.name === "AbortError") {
         setLiveStatus("");
         setLiveTools([]);
+        setStreamingText("");
         setOrbState("idle");
         return;
       }
       setBackendOnline(false);
       setLiveStatus("");
       setLiveTools([]);
-      const offlineMsg = "SI backend server is offline. Run `start_si.bat` or `server.py` on port 8000.";
-      setApiErrorMessage(offlineMsg);
+      setStreamingText("");
       setConversation((prev) => [
         ...prev,
-        { sender: "system-error", text: offlineMsg, time: formatTime() },
+        {
+          sender: "system-error",
+          text: "SI backend offline. Start `server.py` on port 8000.",
+          time: formatTime(),
+        },
       ]);
       setOrbState("idle");
     }
   };
 
-  useEffect(() => {
-    handleSubmitRef.current = handleSubmit;
-  });
+  useEffect(() => { handleSubmitRef.current = handleSubmit; });
 
   const handleRunInBackground = async () => {
     const query = inputText.trim();
@@ -795,20 +774,65 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setJobs(data.jobs || []);
-        setShowCommandCenter(true);
-        setConversation((prev) => [
-          ...prev,
-          {
-            sender: "si",
-            text: `Queued background job \`${data.job.id}\`: **${query}**. Monitor progress in Operator Hub → Jobs.`,
-            model: "task-runner",
-            actions: [],
-            time: formatTime(),
-          },
-        ]);
+        showToast(`Queued job ${data.job.id}`);
       }
     } catch {
-      setApiErrorMessage("Failed to queue background job.");
+      showToast("Failed to queue job");
+    }
+  };
+
+  const handleLaptopCommand = async (payload) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/laptop/command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.pending_approval && data.approval) {
+        setApprovals((prev) => [data.approval, ...prev]);
+        return;
+      }
+      if (data.ok) {
+        const label = data.mode
+          ? `${data.mode} mode active`
+          : data.volume_percent !== undefined
+          ? `Volume ${data.volume_percent}%`
+          : data.brightness_percent !== undefined
+          ? `Brightness ${data.brightness_percent}%`
+          : data.muted !== undefined
+          ? (data.muted ? "Audio muted" : "Audio unmuted")
+          : `Executed ${payload.action || payload.mode}`;
+        showToast(label);
+      } else {
+        showToast(data.error || "Command blocked");
+      }
+    } catch {
+      showToast("Laptop control unavailable");
+    }
+  };
+
+  const handleSetTrustMode = async (trustMode) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/control/arm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trust_mode: trustMode }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPcControlArmed(Boolean(data.pc_control_armed));
+        setFullApproval(Boolean(data.full_approval));
+        showToast(
+          trustMode === "full"
+            ? "Full Approval Active — Seamless Execution"
+            : trustMode === "guarded"
+            ? "Guarded Mode — Confirm Risky Ops"
+            : "Safe Read-Only Mode"
+        );
+      }
+    } catch {
+      /* ignore */
     }
   };
 
@@ -818,65 +842,85 @@ export default function App() {
       wavRecorderRef.current.stop();
       wavRecorderRef.current = null;
     }
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    if (recognitionRef.current && isVoiceActive) {
-      submitOnVoiceEndRef.current = false;
-      recognitionRef.current.stop();
-    }
+    if (abortControllerRef.current) abortControllerRef.current.abort();
     setOrbState("idle");
     setLiveStatus("");
     setLiveTools([]);
+    setStreamingText("");
     try {
       await fetch(`${API_BASE}/api/stop`, { method: "POST" });
       await syncDashboardData();
+      showToast("Emergency STOP triggered");
     } catch {
       /* ignore */
     }
   };
 
-  const handleTogglePcControl = async () => {
-    const next = !pcControlArmed;
-    try {
-      const res = await fetch(`${API_BASE}/api/control/arm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ armed: next }),
-      });
-      if (res.ok) setPcControlArmed(next);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const handleDecision = async (approvalId, approve) => {
+  const handleDecision = async (approvalId, approve, enableFull = false) => {
+    setDecidingApprovalId(approvalId);
     try {
       const res = await fetch(`${API_BASE}/api/approvals/${approvalId}/decide`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approve }),
+        body: JSON.stringify({ approve, enable_full_approval: enableFull }),
       });
       if (res.ok) {
         const data = await res.json();
         applySnapshot(data);
+        if (typeof data.full_approval === "boolean") setFullApproval(data.full_approval);
+        if (typeof data.pc_control_armed === "boolean") setPcControlArmed(data.pc_control_armed);
         const msg = approve
-          ? `Approved and executed \`${data.approval?.tool_name}\`: ${
-              data.result?.ok ? "Completed successfully." : data.result?.error || "Finished."
-            }`
-          : `Denied action \`${data.approval?.tool_name}\`.`;
+          ? `Approved & executed \`${data.approval?.tool_name}\`: ${
+              data.result?.ok ? "Completed." : data.result?.error || "Finished."
+            }${enableFull ? " (Full Approval enabled)" : ""}`
+          : `Denied \`${data.approval?.tool_name}\`.`;
         setConversation((prev) => [
           ...prev,
-          { sender: "si", text: msg, model: "safety-gate", actions: [], time: formatTime() },
+          { sender: "si", text: msg, model: "safety", actions: [], time: formatTime() },
         ]);
-        fetch(`${API_BASE}/api/files`).then((r) => (r.ok ? r.json() : null)).then((f) => f && setFiles(f));
+        showToast(approve ? (enableFull ? "Approved + Full Auto Active" : "Executed") : "Action Denied");
       }
     } catch {
-      setApiErrorMessage("Failed to submit approval decision.");
+      showToast("Approval update failed");
+    } finally {
+      setDecidingApprovalId("");
     }
   };
 
-  const handleOrbClick = () => {
+  const handleApproveAll = async () => {
+    setDecidingApprovalId("__all__");
+    try {
+      await fetch(`${API_BASE}/api/control/arm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trust_mode: "full" }),
+      });
+      const res = await fetch(`${API_BASE}/api/approvals/approve-all`, { method: "POST" });
+      if (res.ok) {
+        const data = await res.json();
+        applySnapshot(data);
+        setPcControlArmed(true);
+        setFullApproval(true);
+        showToast(`Approved all (${data.count || 0}) & enabled Full Auto`);
+      }
+    } catch {
+      showToast("Approve all failed");
+    } finally {
+      setDecidingApprovalId("");
+    }
+  };
+
+  const formatToolTarget = (args) => {
+    if (!args || typeof args !== "object") return "";
+    for (const key of ["command", "package_id_or_name", "app_name", "process_name", "path", "folder_path", "url", "action", "query", "model_name"]) {
+      if (args[key]) return String(args[key]);
+    }
+    const entries = Object.entries(args).filter(([, v]) => v !== "" && v !== undefined && v !== null);
+    if (entries.length === 0) return "";
+    return entries.map(([k, v]) => `${k}=${String(v)}`).join(" · ");
+  };
+
+  const handleMicClick = () => {
     if (orbState === "speaking") {
       stopSpeech();
       return;
@@ -896,24 +940,66 @@ export default function App() {
       } else {
         startVoiceCapture();
       }
-    } else {
-      const states = ["idle", "listening", "thinking", "speaking"];
-      const nextState = states[(states.indexOf(orbState) + 1) % states.length];
-      setOrbState(nextState);
-      setAudioLevel(nextState === "speaking" ? 0.65 : 0);
     }
   };
 
-  const cycleVoiceMode = () => {
-    const order = ["manual", "handsfree", "wakeword"];
-    const next = order[(order.indexOf(voiceMode) + 1) % order.length];
-    setVoiceMode(next);
-    if (next === "wakeword" && (whisperReadyRef.current || recognitionRef.current) && !isVoiceActive) {
-      startVoiceCapture();
+  const switchModel = async (nextModel) => {
+    const prev = preferredModel;
+    setPreferredModel(nextModel);
+    try {
+      const res = await fetch(`${API_BASE}/api/model/switch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: nextModel }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.preferred_model) setPreferredModel(data.preferred_model);
+        if (data.model) setActiveModel(data.model);
+        if (data.active_provider) setActiveProvider(data.active_provider);
+        if (data.operation_mode) setOperationMode(data.operation_mode);
+        if (data.preferred_provider) setPreferredProvider(data.preferred_provider);
+        if (data.local_model) setLocalModel(data.local_model);
+        if (data.cloud_model) setCloudModel(data.cloud_model);
+        if (Array.isArray(data.available_models) && data.available_models.length > 0) {
+          setAvailableModels(data.available_models);
+        }
+        showToast(`Model: ${(data.model || nextModel).replace(":latest", "")}`);
+        return;
+      }
+      setPreferredModel(prev);
+    } catch {
+      setPreferredModel(prev);
+      showToast("Failed to switch model");
     }
   };
 
-  const handleClearHistory = async () => {
+  const formatModelLabel = (m) => {
+    if (m === "auto") return "Auto · Gemini/Ollama";
+    if (m === "local") return "Local · Auto Ollama";
+    if (m.startsWith("ollama:")) return `Local · ${m.slice(7).replace(":latest", "")}`;
+    return `Cloud · ${m}`;
+  };
+
+  const cycleOperationMode = async () => {
+    const order = ["automatic", "local", "cloud"];
+    const next = order[(order.indexOf(operationMode) + 1) % order.length];
+    setOperationMode(next);
+    try {
+      await fetch(`${API_BASE}/api/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation_mode: next }),
+      });
+      await checkBackend();
+      showToast(`Route: ${next === "automatic" ? "Hybrid Auto" : next === "local" ? "Local Only" : "Cloud"}`);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleNewChat = async () => {
+    stopSpeech();
     try {
       await fetch(`${API_BASE}/api/history/clear`, {
         method: "POST",
@@ -923,369 +1009,615 @@ export default function App() {
     } catch {
       /* ignore */
     }
-    setConversation([
-      {
-        sender: "si",
-        text: "Short-term session buffer cleared. Long-term memories remain intact.",
-        model: activeModel,
-        actions: [],
-        time: formatTime(),
-      },
-    ]);
+    setConversation([]);
+    setExpandedToolsMsgIdx(null);
+    inputRef.current?.focus();
   };
 
-  const latestSiMessage = [...conversation].reverse().find((m) => m.sender === "si");
   const pendingCount = tasks.filter((t) => t.status !== "done").length;
+  const activeJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
+  const cpuPct = telemetry?.cpu_percent ?? 0;
+  const ramPct = telemetry?.memory_percent ?? 0;
+  const diskPct = telemetry?.disk_percent ?? 0;
+  const gpuPct = connectivity?.gpu?.util_percent ?? 0;
+  const netState = connectivity?.internet_online ? "CLOUD" : "OFFLINE";
 
   return (
-    <div className="si-app" data-theme={theme}>
-      <SIAnimatedAIWallpaper className="si-background-wallpaper" />
+    <div className="mesh-app" data-theme={theme}>
+      {/* Live 3D Dotted Agent Mesh Canvas */}
+      <AgentMeshCanvas
+        orbState={orbState}
+        activeTools={liveTools}
+        audioLevel={audioLevel}
+        onSelectNode={(node) => {
+          if (node.role === "LAPTOP") setShowCommandCenter(true);
+          else if (node.role === "ROUTER") setShowSettings(true);
+          else if (node.role === "VOICE") handleMicClick();
+          else setShowCommandCenter(true);
+        }}
+      />
 
-      {/* Top HUD Bar */}
-      <header className="si-hud-header">
-        <div className="si-brand">
-          <span className={`si-status-dot ${backendOnline ? "online" : "offline"}`} />
-          <div className="si-brand-text">
-            <span className="si-title">SI · HYBRID OPERATOR</span>
-            <span className="si-meta">
-              {backendOnline
-                ? `${operationMode.toUpperCase()} · ${activeProvider.toUpperCase()}:${activeModel.toUpperCase()} · ${
-                    connectivity?.internet_online ? "NET ON" : "OFFLINE"
-                  }${connectivity?.ollama_online ? " · OLLAMA OK" : ""}${
-                    telemetry ? ` · CPU ${telemetry.cpu_percent}%` : ""
-                  }${connectivity?.gpu ? ` · GPU ${connectivity.gpu.util_percent}%` : ""}`
-                : "SERVER OFFLINE (PORT 8000)"}
-            </span>
+      {/* Top-Left HUD Header matching Agent Mesh */}
+      <div className="mesh-hud" id="hud">
+        <h1>
+          <i className={backendOnline ? "on" : ""} />
+          SI · Operator <em>Personal Mesh</em>
+        </h1>
+        <div className="mesh-tally">
+          <b>{toolCount}</b> tools · <b>{orbState === "thinking" ? "1" : "0"}</b> executing
+          <br />
+          <b>{activeModel.replace(":latest", "")}</b> · <b>{netState.toLowerCase()}</b> ·{" "}
+          <b>{activity.length}</b> ops logged
+        </div>
+      </div>
+
+      {/* 5 Stage Column Headers across the top canvas */}
+      <div className="mesh-stages">
+        <div className="stage-col">
+          <b>1. Understand</b>
+          <span>{recognitionLanguage} · {memories.length} mem · {brainData?.stats?.skills_count ?? 0} skills</span>
+        </div>
+        <div className="stage-col">
+          <b>2. Route</b>
+          <span>{operationMode} · {activeProvider}</span>
+        </div>
+        <div className="stage-col">
+          <b>3. Execute</b>
+          <span>{toolCount} tools · {pendingCount} tasks</span>
+        </div>
+        <div className="stage-col">
+          <b>4. Verify</b>
+          <span>{!pcControlArmed ? "safe" : fullApproval ? "full-auto" : "guarded"} · {approvals.length} gate</span>
+        </div>
+        <div className="stage-col">
+          <b>5. Deliver</b>
+          <span>{whisperReady ? "whisper" : "web"} · {piperReady?.english ? "piper" : "tts"}</span>
+        </div>
+      </div>
+
+      {/* Top-Right Subtle Utility Controls */}
+      <div className="mesh-top-actions">
+        {(orbState === "thinking" || orbState === "speaking") && (
+          <button type="button" className="mesh-btn stop" onClick={handleEmergencyStop}>
+            ■ Stop
+          </button>
+        )}
+        {conversation.length > 0 && (
+          <button
+            type="button"
+            className={`mesh-btn ${chatExpanded ? "on" : ""}`}
+            onClick={() => setChatExpanded(!chatExpanded)}
+            title="Toggle Chat Overlay to inspect full Agent Mesh"
+          >
+            {chatExpanded ? "Mesh View" : `Chat (${conversation.length})`}
+          </button>
+        )}
+        <button
+          type="button"
+          className={`mesh-btn ${showCommandCenter ? "on" : ""}`}
+          onClick={() => setShowCommandCenter(!showCommandCenter)}
+        >
+          Hub {pendingCount > 0 ? `(${pendingCount})` : ""}
+        </button>
+        <button type="button" className="mesh-btn" onClick={handleNewChat}>
+          New
+        </button>
+        <button type="button" className="mesh-btn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          {theme === "dark" ? "Light" : "Dark"}
+        </button>
+        <button type="button" className="mesh-btn" onClick={() => setShowSettings(true)}>
+          Settings
+        </button>
+      </div>
+
+      {/* Left Slim Roster Rail matching reference UI */}
+      <aside className="mesh-roster" aria-label="SI Agent Roster">
+        <div className="roster-grp">
+          <h2>
+            <i style={{ background: "#d6dee8" }} />
+            Understand <span>LANG</span>
+          </h2>
+          <div className="roster-row">
+            <span className="dot-mini" style={{ borderColor: "#d6dee8" }} />
+            <span className="nm">A1</span>
+            <span className="st">{orbState === "thinking" ? "PARSE" : "READY"} {recognitionLanguage.toUpperCase()}</span>
+            <span className="bar"><i style={{ width: `${Math.min(100, 28 + memories.length * 6)}%`, background: "#7c8594" }} /></span>
           </div>
         </div>
 
-        <div className="si-hud-actions">
+        <div className="roster-grp">
+          <h2>
+            <i style={{ background: "#9db6cc" }} />
+            Route <span>{activeProvider.toUpperCase()}</span>
+          </h2>
           <button
             type="button"
-            className={`si-hud-btn ${showCommandCenter ? "active" : ""}`}
-            onClick={() => setShowCommandCenter(!showCommandCenter)}
-            title="Jobs, Tasks, Memory, Files & System"
+            className="roster-row roster-row-btn"
+            onClick={() => switchModel(localModel && localModel !== "auto" ? `ollama:${localModel}` : "local")}
+            title="Switch to Local Ollama"
           >
-            ⚡ HUB {pendingCount > 0 ? `(${pendingCount})` : ""}
+            <span className="dot-mini" style={{ borderColor: "#9db6cc" }} />
+            <span className="nm">A2</span>
+            <span className="st">{connectivity?.ollama_online ? "LOCAL" : "DOWN"} {localModel}</span>
+            <span className="bar"><i style={{ width: `${connectivity?.ollama_online ? 72 : 12}%`, background: "#9db6cc" }} /></span>
           </button>
-
           <button
             type="button"
-            className={`si-hud-btn ${pcControlArmed ? "active" : ""}`}
-            onClick={handleTogglePcControl}
-            title="Toggle Windows PC Control (Armed vs Read-Only Safe Mode)"
+            className="roster-row roster-row-btn"
+            onClick={() => switchModel(cloudModel && cloudModel !== "auto" ? cloudModel : "gemini-3.5-flash-lite")}
+            title="Switch to Gemini Cloud"
           >
-            {pcControlArmed ? "🛡 PC ARMED" : "🔒 SAFE MODE"}
-          </button>
-
-          <button
-            type="button"
-            className="si-hud-btn si-stop-btn"
-            onClick={handleEmergencyStop}
-            title="Emergency STOP: halt running commands, subprocesses, and voice"
-          >
-            ■ STOP
-          </button>
-
-          {voiceSupported && (
-            <button
-              type="button"
-              className={`si-hud-btn ${voiceMode !== "manual" ? "active" : ""}`}
-              onClick={cycleVoiceMode}
-              title="Cycle Voice Mode: Manual → Hands-Free → Wake-Word ('Hey SI')"
-            >
-              {voiceMode === "manual" && "🎙 MANUAL"}
-              {voiceMode === "handsfree" && "🎙 HANDS-FREE"}
-              {voiceMode === "wakeword" && "🎙 HEY SI"}
-            </button>
-          )}
-
-          <button
-            type="button"
-            className={`si-hud-btn ${ttsEnabled ? "active" : ""}`}
-            onClick={() => {
-              if (ttsEnabled) stopSpeech();
-              setTtsEnabled(!ttsEnabled);
-            }}
-            title="Toggle Voice Output / Silent Text Mode"
-          >
-            {ttsEnabled ? "🔊" : "🔇"}
-          </button>
-
-          <button
-            type="button"
-            className="si-hud-btn"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            title="Toggle Dark / Light Theme"
-          >
-            {theme === "dark" ? "☀" : "☾"}
-          </button>
-
-          <button
-            type="button"
-            className={`si-hud-btn ${hasServerKey ? "active" : ""}`}
-            onClick={() => setShowSettings(!showSettings)}
-            title="API Key, Model Router & Ollama Settings"
-          >
-            ⚙
-          </button>
-
-          <button
-            type="button"
-            className={`si-hud-btn ${showHistory ? "active" : ""}`}
-            onClick={() => setShowHistory(!showHistory)}
-            title="Conversation & Execution Logs"
-          >
-            📑
+            <span className="dot-mini" style={{ borderColor: "#9db6cc" }} />
+            <span className="nm">A3</span>
+            <span className="st">{connectivity?.gemini_available ? "CLOUD" : "OFF"} Gemini</span>
+            <span className="bar"><i style={{ width: `${connectivity?.gemini_available ? 64 : 8}%`, background: "#7c8594" }} /></span>
           </button>
         </div>
-      </header>
 
-      {/* Center Stage */}
-      <main className="si-main-stage">
-        <div className="si-center-content">
-          <div className="si-greeting-card">
-            <div className="si-greeting-tag">
-              <span className="pulse-indicator" />
-              {backendOnline
-                ? `OPERATOR ONLINE · ${toolCount} TOOLS · ${pcControlArmed ? "PC CONTROL ARMED" : "SAFE MODE"}`
-                : "BACKEND OFFLINE · RUN START_SI.BAT"}
-            </div>
-            <h1 className="si-greeting-title">What shall we execute, Operator?</h1>
+        <div className="roster-grp">
+          <h2>
+            <i style={{ background: "#9ec4b8" }} />
+            Execute <span>PC</span>
+          </h2>
+          <div className="roster-row">
+            <span className="dot-mini" style={{ borderColor: "#9ec4b8" }} />
+            <span className="nm">A4</span>
+            <span className="st">{orbState === "thinking" ? "EXEC" : "IDLE"} Compute</span>
+            <span className="bar"><i style={{ width: `${cpuPct}%`, background: cpuPct > 85 ? "#e09f50" : "#9ec4b8" }} /></span>
+          </div>
+          <div className="roster-row">
+            <span className="dot-mini" style={{ borderColor: "#9ec4b8" }} />
+            <span className="nm">A5</span>
+            <span className="st">MEM Memory</span>
+            <span className="bar"><i style={{ width: `${ramPct}%`, background: ramPct > 88 ? "#e09f50" : "#7c8594" }} /></span>
+          </div>
+          <div className="roster-row">
+            <span className="dot-mini" style={{ borderColor: "#9ec4b8" }} />
+            <span className="nm">A6</span>
+            <span className="st">DISK Storage</span>
+            <span className="bar"><i style={{ width: `${diskPct}%`, background: "#7c8594" }} /></span>
+          </div>
+        </div>
 
-            {/* Pending Safety Approval Cards */}
-            {approvals.length > 0 && (
-              <div className="si-approvals-stack">
-                {approvals.map((app) => (
-                  <div key={app.id} className="si-approval-card" role="alert">
-                    <div className="si-approval-header">
-                      <span>⚠ CONFIRMATION REQUIRED · {app.tool_name}</span>
-                      <span className="si-task-meta">{app.risk_level.toUpperCase()} RISK</span>
+        <div className="roster-grp">
+          <h2>
+            <i style={{ background: "#b4aac8" }} />
+            Verify <span>SAFE</span>
+          </h2>
+          <div className="roster-row">
+            <span className="dot-mini" style={{ borderColor: "#b4aac8" }} />
+            <span className="nm">A7</span>
+            <span className="st">{!pcControlArmed ? "SAFE" : approvals.length > 0 ? "GATE" : fullApproval ? "FULL" : "GUARD"} Trust</span>
+            <span className="bar"><i style={{ width: `${approvals.length > 0 ? 85 : fullApproval ? 92 : 48}%`, background: approvals.length > 0 ? "#e09f50" : "#b4aac8" }} /></span>
+          </div>
+        </div>
+
+        <div className="roster-grp">
+          <h2>
+            <i style={{ background: "#c8ab9e" }} />
+            Deliver <span>VOICE</span>
+          </h2>
+          <div className="roster-row">
+            <span className="dot-mini" style={{ borderColor: "#c8ab9e" }} />
+            <span className="nm">A8</span>
+            <span className="st">{orbState === "speaking" ? "SPEAK" : isVoiceActive ? "LISTEN" : "READY"} Audio</span>
+            <span className="bar"><i style={{ width: `${orbState === "speaking" ? Math.round(audioLevel * 100) : 42}%`, background: "#c8ab9e" }} /></span>
+          </div>
+        </div>
+
+        {/* Single-Command Laptop Micro-Grid */}
+        <div className="roster-grp" style={{ marginTop: "6px" }}>
+          <h2>
+            <i style={{ background: "#cfd9e4" }} />
+            1-Command <span>LAPTOP</span>
+          </h2>
+          <div className="roster-macros">
+            {QUICK_LAPTOP_MACROS.map((m) => (
+              <button
+                key={m.label}
+                type="button"
+                className="roster-macro-btn"
+                onClick={() => handleLaptopCommand(m.payload)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      {toastMsg && <div className="mesh-toast">{toastMsg}</div>}
+
+      {/* Center-Right Floating Glass Conversation + Command Bar */}
+      <main className="mesh-chat-stage">
+        {approvals.length > 0 && (
+          <div className="mesh-approvals">
+            {approvals.length > 1 && (
+              <div className="mesh-approval-bar">
+                <span>{approvals.length} PENDING CONFIRMATIONS</span>
+                <button
+                  type="button"
+                  className="mesh-btn on"
+                  disabled={Boolean(decidingApprovalId)}
+                  onClick={handleApproveAll}
+                >
+                  {decidingApprovalId === "__all__" ? "Approving..." : "Approve All + Full Auto"}
+                </button>
+              </div>
+            )}
+            {approvals.map((app) => {
+              const busy = decidingApprovalId === app.id || decidingApprovalId === "__all__";
+              const targetPreview = formatToolTarget(app.args);
+              return (
+                <div key={app.id} className="mesh-approval-card" role="alert">
+                  <div className="approval-top">
+                    <div className="approval-id">
+                      <span className="approval-dot" />
+                      <span className="approval-badge">APPROVAL GATE</span>
+                      <span className="approval-tool">{app.tool_name}</span>
                     </div>
-                    <p className="si-approval-reason">{app.reason}</p>
-                    <div className="si-approval-actions">
-                      <button
-                        type="button"
-                        className="si-mini-btn active"
-                        onClick={() => handleDecision(app.id, true)}
-                      >
-                        ✓ APPROVE &amp; EXECUTE
-                      </button>
-                      <button
-                        type="button"
-                        className="si-mini-btn"
-                        onClick={() => handleDecision(app.id, false)}
-                      >
-                        ✕ DENY
-                      </button>
-                    </div>
+                    <span className={`approval-risk risk-${(app.risk_level || "high").toLowerCase()}`}>
+                      {(app.risk_level || "HIGH").toUpperCase()}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
-
-            {/* Live Streaming Execution Status & Token Stream */}
-            {orbState === "thinking" && (
-              <div className="si-live-exec-card">
-                <div className="si-thinking-bubble">
-                  <span className="pulse-dot" />
-                  <span className="pulse-dot" />
-                  <span className="pulse-dot" />
-                  <span>{liveStatus || "Executing..."}</span>
-                </div>
-                {streamingText && (
-                  <div className="si-reply-scroll" style={{ marginTop: "8px", textAlign: "left" }}>
-                    <MarkdownView text={streamingText} />
-                  </div>
-                )}
-                {liveTools.length > 0 && (
-                  <div className="si-actions-strip" style={{ marginTop: "6px", borderTop: 0, paddingTop: 0 }}>
-                    {liveTools.map((lt, idx) => (
-                      <span key={idx} className={`si-action-pill ${lt.status === "err" ? "err" : ""}`}>
-                        {lt.status === "running" ? "⏳" : lt.status === "ok" ? "✓" : "✕"} {lt.tool}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {apiErrorMessage && (
-              <div className="si-error-banner" role="alert">
-                <span className="si-error-badge">⚠ SYSTEM ALERT</span>
-                <p>{apiErrorMessage}</p>
-              </div>
-            )}
-
-            {!apiErrorMessage && orbState !== "thinking" && latestSiMessage && (
-              <div className="si-live-reply-banner">
-                <div className="si-reply-header-row">
-                  <span className="si-reply-label">
-                    SI · {(latestSiMessage.model || "CORE").toUpperCase()}
-                    {latestSiMessage.route_tier ? ` · ${latestSiMessage.route_tier.toUpperCase()}` : ""}
-                    {latestSiMessage.response_language ? ` · ${latestSiMessage.response_language.toUpperCase()}` : ""}
-                    {latestSiMessage.duration_ms ? ` · ${latestSiMessage.duration_ms}ms` : ""}
-                  </span>
-                  <div className="si-reply-mini-actions">
-                    {orbState === "speaking" ? (
-                      <button type="button" className="si-mini-pill-btn" onClick={stopSpeech}>
-                        ■ STOP VOICE
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="si-mini-pill-btn"
-                        onClick={() => speakResponse(latestSiMessage.text)}
-                      >
-                        ▶ SPEAK
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="si-reply-scroll">
-                  <MarkdownView text={latestSiMessage.text} />
-                </div>
-
-                {/* Inline Screenshots & Downloadable Files from executed tools */}
-                {Array.isArray(latestSiMessage.actions) &&
-                  latestSiMessage.actions.some((a) => a.screenshot_url || a.download_url) && (
-                    <div className="si-artifacts-strip">
-                      {latestSiMessage.actions.map((act, i) => (
-                        <div key={i} className="si-artifact-item">
-                          {act.screenshot_url && (
-                            <a href={`${API_BASE}${act.screenshot_url}`} target="_blank" rel="noopener noreferrer">
-                              <img
-                                src={`${API_BASE}${act.screenshot_url}`}
-                                alt="Captured screen"
-                                className="si-shot-thumb"
-                              />
-                            </a>
-                          )}
-                          {act.download_url && (
-                            <a
-                              href={`${API_BASE}${act.download_url}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="si-mini-pill-btn"
-                            >
-                              📄 OPEN GENERATED FILE
-                            </a>
-                          )}
-                        </div>
-                      ))}
+                  <p className="approval-reason">{app.reason}</p>
+                  {targetPreview && (
+                    <div className="approval-args-box" title={JSON.stringify(app.args || {})}>
+                      <span className="args-lbl">TARGET</span>
+                      <code>{targetPreview}</code>
                     </div>
                   )}
+                  <div className="approval-btns">
+                    <button
+                      type="button"
+                      className="mesh-btn approval-accept"
+                      disabled={busy}
+                      onClick={() => handleDecision(app.id, true, false)}
+                    >
+                      {busy ? "Running..." : "✓ Approve & Run"}
+                    </button>
+                    <button
+                      type="button"
+                      className="mesh-btn approval-full"
+                      disabled={busy}
+                      onClick={() => handleDecision(app.id, true, true)}
+                      title="Approve this command and enable seamless Full Approval mode"
+                    >
+                      ⚡ Approve + Full Auto
+                    </button>
+                    <button
+                      type="button"
+                      className="mesh-btn approval-deny"
+                      disabled={busy}
+                      onClick={() => handleDecision(app.id, false, false)}
+                    >
+                      ✕ Deny
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
-                {Array.isArray(latestSiMessage.actions) && latestSiMessage.actions.length > 0 && (
-                  <div className="si-actions-strip">
-                    <span className="si-actions-title">EXECUTED:</span>
-                    {latestSiMessage.actions.map((act, i) => (
+        {chatExpanded && (conversation.length > 0 || orbState === "thinking") && (
+          <section className="mesh-feed" aria-label="Conversation">
+            {conversation.map((msg, idx) => (
+              <div key={idx} className={`mesh-msg ${msg.sender}`}>
+                {msg.sender === "user" ? (
+                  <div className="mesh-user-bubble">{msg.text}</div>
+                ) : msg.sender === "system-error" ? (
+                  <div className="mesh-err-bubble">{msg.text}</div>
+                ) : (
+                  <div className="mesh-si-card">
+                    <div className="mesh-si-meta">
+                      <span>
+                        SI // {(msg.model || "core").replace(":latest", "")}
+                        {msg.response_language ? ` · ${msg.response_language}` : ""}
+                      </span>
                       <button
-                        key={i}
                         type="button"
-                        className={`si-action-pill ${act.ok ? "ok" : "err"}`}
-                        onClick={() => setExpandedActionsKey(expandedActionsKey === i ? null : i)}
-                        title={act.summary}
+                        className="tiny-action-link"
+                        onClick={() => (orbState === "speaking" ? stopSpeech() : speakResponse(msg.text))}
                       >
-                        {act.ok ? "✓" : "✕"} {act.tool}
+                        {orbState === "speaking" ? "Stop" : "Speak"}
                       </button>
-                    ))}
-                    {expandedActionsKey !== null && latestSiMessage.actions[expandedActionsKey] && (
-                      <div className="si-action-detail">
-                        {latestSiMessage.actions[expandedActionsKey].summary}
+                    </div>
+                    <div className="mesh-si-body">
+                      <MarkdownView text={msg.text} />
+                    </div>
+                    {Array.isArray(msg.actions) &&
+                      msg.actions.some((a) => a.screenshot_url || a.download_url) && (
+                        <div className="si-artifacts-strip">
+                          {msg.actions.map((act, i) => (
+                            <div key={i}>
+                              {act.screenshot_url && (
+                                <a href={`${API_BASE}${act.screenshot_url}`} target="_blank" rel="noopener noreferrer">
+                                  <img src={`${API_BASE}${act.screenshot_url}`} alt="Screenshot" className="si-shot-thumb" />
+                                </a>
+                              )}
+                              {act.download_url && (
+                                <a href={`${API_BASE}${act.download_url}`} target="_blank" rel="noopener noreferrer" className="mesh-btn">
+                                  Download {act.args?.filename || "File"}
+                                </a>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    {Array.isArray(msg.actions) && msg.actions.length > 0 && (
+                      <div className="mesh-exec-card done">
+                        <button
+                          type="button"
+                          className="exec-summary-btn"
+                          onClick={() => setExpandedToolsMsgIdx(expandedToolsMsgIdx === idx ? null : idx)}
+                        >
+                          <span className="exec-summary-left">
+                            <span className={`exec-dot ${msg.actions.every((a) => a.ok) ? "ok" : "warn"}`} />
+                            <strong>
+                              {msg.actions.filter((a) => a.ok).length}/{msg.actions.length} step
+                              {msg.actions.length > 1 ? "s" : ""} executed
+                            </strong>
+                            <span className="exec-tool-pills">
+                              {msg.actions.slice(0, 3).map((a, i) => (
+                                <span key={i} className={`exec-pill ${a.ok ? "ok" : "err"}`}>
+                                  {a.ok ? "✓" : "✕"} {a.tool}
+                                </span>
+                              ))}
+                              {msg.actions.length > 3 && <span className="exec-pill">+{msg.actions.length - 3}</span>}
+                            </span>
+                          </span>
+                          <span className="exec-chevron">{expandedToolsMsgIdx === idx ? "Hide ▴" : "Details ▾"}</span>
+                        </button>
+                        {expandedToolsMsgIdx === idx && (
+                          <div className="exec-steps-list">
+                            {msg.actions.map((a, i) => {
+                              const argLine = formatToolTarget(a.args);
+                              return (
+                                <div key={i} className={`exec-step-row ${a.ok ? "ok" : "err"}`}>
+                                  <span className="exec-step-icon">{a.ok ? "✓" : "✕"}</span>
+                                  <div className="exec-step-main">
+                                    <div className="exec-step-head">
+                                      <span className="exec-step-tool">{a.tool}</span>
+                                      {argLine && <code className="exec-step-args">{argLine}</code>}
+                                    </div>
+                                    <div className="exec-step-summary">{a.summary}</div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 )}
               </div>
+            ))}
+
+            {orbState === "thinking" && (
+              <div className="mesh-msg si">
+                <div className="mesh-exec-card live">
+                  <div className="exec-live-head">
+                    <div className="exec-live-title">
+                      <span className="exec-pulse-dot" />
+                      <span>SI OPERATOR · EXECUTING</span>
+                      <span className="exec-live-model">{activeModel.replace(":latest", "")}</span>
+                    </div>
+                    <button type="button" className="mesh-btn stop" onClick={handleEmergencyStop}>
+                      ■ Stop
+                    </button>
+                  </div>
+
+                  <div className="exec-phase-rail">
+                    <span className={`phase-chip ${liveTools.length === 0 && !streamingText ? "active" : "done"}`}>
+                      1. Understand
+                    </span>
+                    <span className={`phase-chip ${liveTools.some((t) => t.status === "running") ? "active" : liveTools.length > 0 ? "done" : ""}`}>
+                      2. Execute Tools {liveTools.length > 0 ? `(${liveTools.length})` : ""}
+                    </span>
+                    <span className={`phase-chip ${streamingText ? "active" : ""}`}>
+                      3. Respond
+                    </span>
+                  </div>
+
+                  {liveStatus && <div className="exec-live-status">{liveStatus}</div>}
+
+                  {liveTools.length > 0 && (
+                    <div className="exec-steps-list">
+                      {liveTools.map((lt, i) => {
+                        const argLine = formatToolTarget(lt.args);
+                        return (
+                          <div key={i} className={`exec-step-row ${lt.status}`}>
+                            <span className="exec-step-icon">
+                              {lt.status === "ok" ? "✓" : lt.status === "err" ? "✕" : "◌"}
+                            </span>
+                            <div className="exec-step-main">
+                              <div className="exec-step-head">
+                                <span className="exec-step-tool">{lt.tool}</span>
+                                {argLine && <code className="exec-step-args">{argLine}</code>}
+                              </div>
+                              {lt.summary && <div className="exec-step-summary">{lt.summary}</div>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {streamingText && (
+                    <div className="mesh-si-body" style={{ marginTop: "8px" }}>
+                      <MarkdownView text={streamingText} />
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
-          </div>
+            <div ref={messagesEndRef} />
+          </section>
+        )}
 
-          {/* Proactive Insights Strip */}
-          {insights.length > 0 && (
-            <div className="si-insights-row">
-              {insights.slice(0, 2).map((ins, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className="si-insight-pill"
-                  onClick={() => ins.suggested_prompt && handleSubmit(ins.suggested_prompt)}
-                  title={ins.detail}
-                >
-                  <span>✦ {ins.title}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Quick Automation Chips */}
-          <div className="si-chips-container">
-            {QUICK_PROMPTS.map((prompt, idx) => (
-              <button
-                key={idx}
-                type="button"
-                className="si-chip"
-                disabled={orbState === "thinking"}
-                onClick={() => handleSubmit(prompt)}
-              >
-                {prompt}
+        {/* Quick Chips when idle */}
+        {conversation.length === 0 && orbState !== "thinking" && (
+          <div className="mesh-quick-chips">
+            {QUICK_PROMPTS.map((q) => (
+              <button key={q} type="button" className="mesh-chip" onClick={() => handleSubmit(q)}>
+                {q}
               </button>
             ))}
           </div>
+        )}
 
-          {/* Command Input Bar */}
-          <div className="si-command-bar">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSubmit();
-              }}
-              className="si-input-form"
+        {/* Sleek Monospace/Glass Command Bar */}
+        <form
+          className="mesh-composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSubmit();
+          }}
+        >
+          <button
+            type="button"
+            className={`mesh-mic ${isVoiceActive ? "listening" : ""}`}
+            onClick={handleMicClick}
+            title="Speak (English / Hindi / Hinglish)"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14">
+              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
+              <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
+            </svg>
+          </button>
+
+          <input
+            ref={inputRef}
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder="Command SI in English, Hindi, or Hinglish (Ctrl+K) — e.g. 'Brightness 60%', 'VS Code kholo'..."
+            className="mesh-input"
+            disabled={orbState === "thinking"}
+          />
+
+          <select
+            aria-label="Select AI Model"
+            value={availableModels.includes(preferredModel) ? preferredModel : "auto"}
+            onChange={(e) => switchModel(e.target.value)}
+            className="mesh-model-select"
+            title="Switch active AI model"
+            disabled={orbState === "thinking"}
+          >
+            {availableModels.map((m) => (
+              <option key={m} value={m}>
+                {formatModelLabel(m)}
+              </option>
+            ))}
+          </select>
+
+          <button type="button" className="mesh-btn" onClick={cycleOperationMode} title="Cycle Mode">
+            {operationMode === "automatic" ? "AUTO" : operationMode.toUpperCase()}
+          </button>
+
+          <button type="button" className="mesh-btn" disabled={!inputText.trim()} onClick={handleRunInBackground}>
+            BG
+          </button>
+
+          <button type="submit" className="mesh-send" disabled={!inputText.trim() || orbState === "thinking"}>
+            {orbState === "thinking" ? "..." : "RUN"}
+          </button>
+        </form>
+      </main>
+
+      {/* Bottom Telemetry & Control Dock matching #ctl in reference UI */}
+      <footer className="mesh-ctl" id="ctl">
+        <div className="ctl-group">
+          <span className="ctl-lbl">Trust</span>
+          <div className="ctl-seg">
+            <button
+              type="button"
+              className={pcControlArmed && fullApproval ? "on" : ""}
+              onClick={() => handleSetTrustMode("full")}
+              title="Full Approval — SI executes tasks seamlessly without interrupting"
             >
-              <button
-                type="button"
-                className={`si-mic-btn ${isVoiceActive ? "listening" : ""}`}
-                onClick={handleOrbClick}
-                title={voiceSupported ? "Speak command" : "Voice not supported"}
-              >
-                <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
-                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
-                </svg>
-              </button>
-
-              <input
-                ref={inputRef}
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder="Tell SI what to do (Ctrl+K) — 'Open VS Code', 'Organize Downloads', 'Build PDF report'..."
-                className="si-input-field"
-                disabled={orbState === "thinking"}
-              />
-
-              <button
-                type="button"
-                className="si-bg-btn"
-                disabled={!inputText.trim()}
-                onClick={handleRunInBackground}
-                title="Queue as concurrent background job"
-              >
-                🕒 BG
-              </button>
-
-              <button
-                type="submit"
-                className="si-send-btn"
-                disabled={!inputText.trim() || orbState === "thinking"}
-              >
-                {orbState === "thinking" ? "RUNNING..." : "EXECUTE ➔"}
-              </button>
-            </form>
+              Full
+            </button>
+            <button
+              type="button"
+              className={pcControlArmed && !fullApproval ? "on" : ""}
+              onClick={() => handleSetTrustMode("guarded")}
+              title="Guarded — Confirm installs, closes, deletes, and risky terminal commands"
+            >
+              Guard
+            </button>
+            <button
+              type="button"
+              className={!pcControlArmed ? "on" : ""}
+              onClick={() => handleSetTrustMode("safe")}
+              title="Safe Read-Only Mode"
+            >
+              Safe
+            </button>
           </div>
         </div>
-      </main>
+
+        <div className="ctl-group">
+          <span className="ctl-lbl">Voice</span>
+          <div className="ctl-seg">
+            <button type="button" className={voiceMode === "manual" ? "on" : ""} onClick={() => setVoiceMode("manual")}>
+              1×
+            </button>
+            <button type="button" className={voiceMode === "handsfree" ? "on" : ""} onClick={() => setVoiceMode("handsfree")}>
+              Live
+            </button>
+            <button type="button" className={voiceMode === "wakeword" ? "on" : ""} onClick={() => setVoiceMode("wakeword")}>
+              Hey SI
+            </button>
+            <button
+              type="button"
+              className={ttsEnabled ? "on" : ""}
+              onClick={() => {
+                if (ttsEnabled) stopSpeech();
+                setTtsEnabled(!ttsEnabled);
+              }}
+              title="Toggle Voice Output"
+            >
+              {ttsEnabled ? "🔊" : "🔇"}
+            </button>
+          </div>
+        </div>
+
+        <div className="ctl-stats">
+          <div className="m">
+            <u>CPU</u>
+            <b>{cpuPct}%</b>
+          </div>
+          <div className="m">
+            <u>RAM</u>
+            <b>{ramPct}%</b>
+          </div>
+          <div className="m">
+            <u>GPU</u>
+            <b>{gpuPct}%</b>
+          </div>
+          <div className="m">
+            <u>DISK</u>
+            <b>{diskPct}%</b>
+          </div>
+          <div className="m">
+            <u>TASKS</u>
+            <b>{pendingCount}/{tasks.length}</b>
+          </div>
+          <div className="m">
+            <u>JOBS</u>
+            <b>{activeJobsCount}</b>
+          </div>
+        </div>
+
+        <div className="ctl-note">
+          {insights[0]?.title
+            ? `${insights[0].title} — ${insights[0].detail}`
+            : "Move cursor near mesh nodes to inspect · click A4/A5 for controls · Ctrl+K to command."}
+        </div>
+      </footer>
 
       {/* Operator Hub Drawer */}
       <CommandCenterDrawer
@@ -1295,14 +1627,38 @@ export default function App() {
         notes={notes}
         routines={routines}
         memories={memories}
+        brainData={brainData}
+        onTrainBrain={async () => {
+          const r = await fetch(`${API_BASE}/api/brain/train`, { method: "POST" });
+          if (r.ok) {
+            const d = await r.json();
+            setBrainData({ stats: d.stats, skills: d.skills, lessons: d.lessons });
+            showToast(`Brain trained: ${d.skills_count} skills (${d.newly_mined} newly mined)`);
+          }
+        }}
+        onDeleteBrainSkill={async (id) => {
+          const r = await fetch(`${API_BASE}/api/brain/skills/${id}`, { method: "DELETE" });
+          if (r.ok) {
+            const d = await r.json();
+            setBrainData({ stats: d.stats, skills: d.skills, lessons: d.lessons });
+          }
+        }}
         jobs={jobs}
         files={files}
         telemetry={telemetry}
-        ollama={connectivity ? { online: connectivity.ollama_online, models: (connectivity.installed_models || []).map((m) => m.name) } : null}
+        ollama={
+          connectivity
+            ? {
+                online: connectivity.ollama_online,
+                models: (connectivity.installed_models || []).map((m) => m.name),
+              }
+            : null
+        }
         gpu={connectivity?.gpu || null}
         cacheStats={cacheStats}
         activity={activity}
         apiBase={API_BASE}
+        onLaptopCommand={handleLaptopCommand}
         onAddTask={async (p) => {
           const r = await fetch(`${API_BASE}/api/tasks`, {
             method: "POST",
@@ -1362,59 +1718,7 @@ export default function App() {
         isBusy={orbState === "thinking"}
       />
 
-      {/* Side-Docked SI Orb */}
-      <aside className={`si-orb-side-dock ${showHistory ? "shifted" : ""}`} aria-label="SI Animated AI Orb">
-        <SIOrb state={orbState} audioLevel={audioLevel} onActivate={handleOrbClick} showLabel={true} />
-        <span className="si-side-orb-hint">
-          {orbState === "idle" && (voiceMode === "wakeword" ? "SAY 'HEY SI'" : "CLICK TO SPEAK")}
-          {orbState === "listening" && "LISTENING..."}
-          {orbState === "thinking" && "EXECUTING..."}
-          {orbState === "speaking" && "SPEAKING (CLICK TO STOP)"}
-        </span>
-      </aside>
-
-      {/* Right Slide-Over Logs Drawer */}
-      {showHistory && (
-        <aside className="si-transcript-drawer">
-          <div className="si-transcript-header">
-            <h3>EXECUTION LOGS</h3>
-            <div className="si-header-btn-group">
-              <button type="button" className="si-mini-btn" onClick={handleClearHistory}>
-                CLEAR
-              </button>
-              <button type="button" className="si-close-btn" onClick={() => setShowHistory(false)}>
-                ✕
-              </button>
-            </div>
-          </div>
-
-          <div className="si-messages-list">
-            {conversation.map((msg, index) => (
-              <div key={index} className={`si-message-row ${msg.sender}`}>
-                <div className="si-message-header">
-                  <span className="si-message-sender">
-                    {msg.sender === "si"
-                      ? `SI // ${(msg.model || "CORE").toUpperCase()}`
-                      : msg.sender === "user"
-                      ? "OPERATOR"
-                      : "SYSTEM ALERT"}
-                  </span>
-                  <span className="si-message-time">{msg.time}</span>
-                </div>
-                <div className="si-message-bubble">
-                  {msg.sender === "si" ? <MarkdownView text={msg.text} /> : msg.text}
-                </div>
-                {Array.isArray(msg.actions) && msg.actions.length > 0 && (
-                  <div className="si-msg-actions-meta">Tools: {msg.actions.map((a) => a.tool).join(", ")}</div>
-                )}
-              </div>
-            ))}
-            <div ref={messagesEndRef} />
-          </div>
-        </aside>
-      )}
-
-      {/* Settings Modal */}
+      {/* Hybrid AI, Language & Voice Settings Modal */}
       <ProviderSettingsModal
         open={showSettings}
         onClose={() => setShowSettings(false)}

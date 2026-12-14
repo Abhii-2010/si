@@ -29,6 +29,7 @@ _APP_LAUNCH_RE = re.compile(
 _LOCAL_OP_RE = re.compile(
     r"\b(open|launch|start|close|click|mouse|type|press|hotkey|scroll|window|minimize|maximize|focus|"
     r"file|folder|dir|downloads|desktop|documents|move|copy|rename|organize|delete|clipboard|"
+    r"volume|mute|unmute|awaz|brightness|dim|music|song|gaana|pause|play|next|lock|sleep|wifi|bluetooth|dark mode|light mode|night mode|focus mode|presentation|"
     r"terminal|powershell|cmd|task|reminder|note|remember|memory|telemetry|cpu|ram|disk|battery|time|date|"
     r"kholo|khol|chalao|band|dhundo|dhoondo|banao|likho|hatao|saaf|karo|kardo|karlo|batao|samjhao)\b",
     re.IGNORECASE,
@@ -67,14 +68,19 @@ def _pick_best_local_model(conn: dict[str, Any], configured_local: str) -> str:
     for lm in loaded_names:
         if lm in installed_names:
             return lm
-    # Prefer qwen3.5:4b (zero thinking-leak) then qwen3:4b
-    for preferred in ("qwen3.5:4b", "qwen3:4b"):
+    # Prefer custom tuned si-operator, then qwen3.5:4b, then qwen3:4b
+    for preferred in ("si-operator:latest", "qwen3.5:4b", "qwen3:4b"):
         if preferred in installed_names:
             return preferred
     for name in installed_names:
-        if "qwen" in name.lower():
+        if "si-operator" in name.lower() or "qwen" in name.lower():
             return name
-    return installed_names[0] if installed_names else (configured_local or "qwen3.5:4b")
+    if installed_names:
+        return installed_names[0]
+    if configured_local and configured_local != "auto":
+        return configured_local
+    env_local = os.getenv("OLLAMA_MODEL", "si-operator:latest").strip()
+    return env_local if env_local and env_local != "auto" else "si-operator:latest"
 
 
 def classify_task_intent(prompt: str) -> str:
@@ -139,13 +145,20 @@ def build_execution_plan(
 
     targets: list[dict[str, str]] = []
 
-    # Explicit model override from per-request selector
+    # Explicit per-request override from UI / voice selector
     if preferred_model.startswith("ollama:"):
         m = preferred_model.split(":", 1)[1]
         if ollama_ok:
             targets.append({"provider": "ollama", "model": m})
         if mode != "local":
             targets.extend(_cloud_candidates(GEMINI_CLOUD_CHAIN))
+        return {"intent": intent, "mode": mode, "targets": targets}
+
+    if preferred_model and preferred_model not in {"auto", "local"} and not preferred_model.startswith("ollama:"):
+        cloud_chain = GEMINI_CODING_CHAIN if intent == "coding" else (GEMINI_FAST_CHAIN if intent in {"simple", "local_op", "app_launch"} else GEMINI_CLOUD_CHAIN)
+        targets.extend(_cloud_candidates(cloud_chain))
+        targets.extend(_local_candidates())
+        targets.extend(_compat_candidates())
         return {"intent": intent, "mode": mode, "targets": targets}
 
     # Explicit Local-Only mode (never routes to cloud)
@@ -169,28 +182,21 @@ def build_execution_plan(
         targets.extend(_local_candidates())
         return {"intent": intent, "mode": mode, "targets": targets}
 
-    # AUTOMATIC HYBRID ROUTING:
-    # - Offline / Gemini unavailable -> Local Qwen
-    # - Simple / Local computer operations -> Local Qwen first, Gemini fallback
-    # - Complex reasoning / Complex coding / Vision -> Strongest Cloud Gemini first, Local Qwen fallback
+    # AUTOMATIC CLOUD-FIRST + OFFLINE FALLBACK ROUTING:
+    # - Network & Gemini available -> Always use Gemini Cloud first for fastest responses
+    # - Offline / Gemini unavailable -> Fall back automatically to Local Ollama (Qwen / si-operator)
     if not gemini_ok:
         targets.extend(_local_candidates())
-    elif intent == "app_launch":
-        # For app launches, deterministic local execution has already handled
-        # clear commands. If interpretation is still needed, ask Gemini first;
-        # the actual Windows action remains the local launch_app tool.
-        targets.extend(_cloud_candidates(GEMINI_FAST_CHAIN))
+        targets.extend(_compat_candidates())
+    else:
+        cloud_chain = (
+            GEMINI_CODING_CHAIN
+            if intent == "coding"
+            else (GEMINI_FAST_CHAIN if intent in {"simple", "local_op", "app_launch"} else GEMINI_CLOUD_CHAIN)
+        )
+        targets.extend(_cloud_candidates(cloud_chain))
         targets.extend(_local_candidates())
-    elif intent in {"simple", "local_op"}:
-        if ollama_ok:
-            targets.extend(_local_candidates())
-        targets.extend(_cloud_candidates(GEMINI_FAST_CHAIN if intent == "simple" else GEMINI_CLOUD_CHAIN))
-    elif intent == "coding":
-        targets.extend(_cloud_candidates(GEMINI_CODING_CHAIN))
-        targets.extend(_local_candidates())
-    else:  # reasoning or vision
-        targets.extend(_cloud_candidates(GEMINI_CLOUD_CHAIN))
-        targets.extend(_local_candidates())
+        targets.extend(_compat_candidates())
 
     return {"intent": intent, "mode": mode, "targets": targets}
 
@@ -199,12 +205,12 @@ def list_all_selectable_models(conn_status: dict[str, Any] | None = None) -> lis
     conn = conn_status or connectivity.get_connectivity_status()
     base = [
         "auto",
-        "local",
-        "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
         "gemini-3.6-flash",
+        "gemini-3.7-flash",
         "gemini-3.8-flash",
-        "gemini-4-hydrogen",
+        "local",
     ]
     for m in conn.get("installed_models", []):
         name = m.get("name", "")
@@ -213,3 +219,85 @@ def list_all_selectable_models(conn_status: dict[str, Any] | None = None) -> lis
             if tag not in base:
                 base.append(tag)
     return base
+
+
+def _resolve_model_alias(raw_target: str, conn: dict[str, Any]) -> str:
+    """Resolve user-friendly or partial model names to canonical selectable model tags."""
+    clean = re.sub(r"\s+", " ", (raw_target or "").strip().lower()).strip("`'\".,!?")
+    if not clean or clean in {"auto", "automatic", "smart", "default", "hybrid"}:
+        return "auto"
+    if clean in {"local", "offline", "ollama"}:
+        return "local"
+    if clean in {"cloud", "gemini", "flash lite", "fast", "quick"}:
+        return "gemini-3.5-flash-lite"
+
+    selectable = list_all_selectable_models(conn)
+    if clean in [s.lower() for s in selectable]:
+        for s in selectable:
+            if s.lower() == clean:
+                return s
+
+    installed = [m.get("name", "") for m in conn.get("installed_models", []) if m.get("name")]
+    # Match exact or partial Ollama model names (e.g. "qwen3:4b", "si-operator")
+    bare = clean[7:] if clean.startswith("ollama:") else clean
+    for inst in installed:
+        if inst.lower() == bare or inst.lower().split(":")[0] == bare:
+            return f"ollama:{inst}"
+    for inst in installed:
+        if bare in inst.lower():
+            return f"ollama:{inst}"
+    if clean.startswith("ollama:"):
+        return clean
+
+    # Match partial Gemini names (e.g. "3.5 flash", "3.5-flash-lite", "3.6 flash")
+    slug = bare.replace(" ", "-")
+    for s in selectable:
+        if not s.startswith("ollama:") and s not in {"auto", "local"}:
+            if slug == s.lower() or slug in s.lower() or f"gemini-{slug}" == s.lower():
+                return s
+
+    return raw_target.strip()
+
+
+def switch_active_model(target: str) -> dict[str, Any]:
+    """Switch the persistent active model/routing mode cleanly and return updated routing info."""
+    conn = connectivity.get_connectivity_status()
+    canonical = _resolve_model_alias(target, conn)
+    env_updates: dict[str, str] = {"SI_MODEL": canonical}
+
+    if canonical == "auto":
+        storage.set_preference("operation_mode", "automatic")
+        storage.set_preference("preferred_provider", "auto")
+        storage.set_preference("cloud_model", "auto")
+        storage.set_preference("local_model", "auto")
+    elif canonical == "local":
+        storage.set_preference("operation_mode", "local")
+        storage.set_preference("preferred_provider", "ollama")
+    elif canonical.startswith("ollama:"):
+        local_name = canonical.split(":", 1)[1]
+        storage.set_preference("operation_mode", "local")
+        storage.set_preference("preferred_provider", "ollama")
+        storage.set_preference("local_model", local_name)
+        env_updates["OLLAMA_MODEL"] = local_name
+    else:
+        storage.set_preference("operation_mode", "automatic")
+        storage.set_preference("preferred_provider", "gemini")
+        storage.set_preference("cloud_model", canonical)
+
+    os.environ.update(env_updates)
+    plan = build_execution_plan("status check", preferred_model=canonical, conn_status=conn)
+    prefs = storage.get_preferences()
+    first = plan["targets"][0] if plan["targets"] else {"provider": "offline", "model": "offline-operator"}
+    return {
+        "ok": True,
+        "selected_model": canonical,
+        "preferred_model": canonical,
+        "active_provider": first["provider"],
+        "model": first["model"],
+        "operation_mode": prefs.get("operation_mode", "automatic"),
+        "preferred_provider": prefs.get("preferred_provider", "auto"),
+        "local_model": prefs.get("local_model", "auto"),
+        "cloud_model": prefs.get("cloud_model", "auto"),
+        "available_models": list_all_selectable_models(conn),
+        "env_updates": env_updates,
+    }

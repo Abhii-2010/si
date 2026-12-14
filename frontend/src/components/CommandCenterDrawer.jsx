@@ -7,6 +7,9 @@ export default function CommandCenterDrawer({
   notes = [],
   routines = [],
   memories = [],
+  brainData = { stats: {}, skills: [], lessons: [] },
+  onTrainBrain,
+  onDeleteBrainSkill,
   jobs = [],
   files = { outputs: [], screenshots: [] },
   telemetry = null,
@@ -24,6 +27,7 @@ export default function CommandCenterDrawer({
   onDeleteMemory,
   onCancelJob,
   onRetryJob,
+  onLaptopCommand,
   isBusy,
   apiBase = "",
 }) {
@@ -102,7 +106,7 @@ export default function CommandCenterDrawer({
           TASKS ({pendingTasks.length})
         </button>
         <button type="button" className={`si-drawer-tab ${tab === "memory" ? "active" : ""}`} onClick={() => setTab("memory")}>
-          MEMORY ({memories.length})
+          BRAIN ({(brainData?.stats?.skills_count || 0) + memories.length})
         </button>
         <button type="button" className={`si-drawer-tab ${tab === "routines" ? "active" : ""}`} onClick={() => setTab("routines")}>
           FILES &amp; AUTO
@@ -125,7 +129,7 @@ export default function CommandCenterDrawer({
                       <span className={`si-job-badge status-${j.status}`}>{j.status.toUpperCase()}</span>
                       <span className="si-task-meta">
                         {j.route_tier ? `${j.route_tier.toUpperCase()} · ` : ""}
-                        {j.duration_ms ? `${j.duration_ms}ms` : j.created_at?.split("T")[1]}
+                        {j.created_at?.split("T")[1] || j.status}
                       </span>
                     </div>
                     <div className="si-task-title" style={{ marginTop: "4px" }}>{j.title}</div>
@@ -218,6 +222,47 @@ export default function CommandCenterDrawer({
 
         {tab === "memory" && (
           <div className="si-tab-section">
+            <div className="si-note-card" style={{ marginBottom: "10px", borderColor: "rgba(158, 196, 184, 0.35)" }}>
+              <div className="si-routine-top">
+                <strong style={{ fontSize: "11px", letterSpacing: "0.06em" }}>
+                  ADAPTIVE SELF-TRAINING BRAIN · {(brainData?.stats?.time_bucket || "ready").toUpperCase()}
+                </strong>
+                <button
+                  type="button"
+                  className="si-mini-btn active"
+                  onClick={onTrainBrain}
+                >
+                  ⚡ TRAIN NOW
+                </button>
+              </div>
+              <div className="si-task-meta" style={{ marginTop: "6px" }}>
+                Skills: {brainData?.stats?.skills_count ?? 0} · Error Fixes: {brainData?.stats?.lessons_count ?? 0} · Success: {brainData?.stats?.success_rate ?? 100}% · Confidence: {brainData?.stats?.avg_confidence ?? 0}%
+              </div>
+              {Array.isArray(brainData?.skills) && brainData.skills.length > 0 && (
+                <div className="si-item-list" style={{ marginTop: "8px", maxHeight: "150px", overflowY: "auto" }}>
+                  {brainData.skills.slice(0, 6).map((sk) => (
+                    <div key={sk.id} className="si-note-card" style={{ padding: "6px 8px" }}>
+                      <div className="si-routine-top">
+                        <span className="si-act-badge ok">
+                          ★{Math.round((sk.confidence || 0) * 100)}% · {(sk.time_bucket || "all").toUpperCase()} · {sk.success_count}×
+                        </span>
+                        {onDeleteBrainSkill && (
+                          <button type="button" className="si-del-btn" onClick={() => onDeleteBrainSkill(sk.id)}>✕</button>
+                        )}
+                      </div>
+                      <div style={{ fontSize: "11.5px", marginTop: "3px" }}>{sk.task_example}</div>
+                      <div className="si-task-meta" style={{ marginTop: "2px", wordBreak: "break-word" }}>{sk.solution_recipe}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(brainData?.lessons) && brainData.lessons.length > 0 && (
+                <div className="si-task-meta" style={{ marginTop: "6px" }}>
+                  Latest error lesson: {brainData.lessons[0].fix_recipe}
+                </div>
+              )}
+            </div>
+
             <form onSubmit={handleMemorySubmit} className="si-inline-form">
               <input
                 type="text"
@@ -329,6 +374,19 @@ export default function CommandCenterDrawer({
 
         {tab === "system" && (
           <div className="si-tab-section">
+            <div className="si-section-divider" style={{ marginTop: 0 }}>SINGLE-COMMAND LAPTOP CONTROL</div>
+            <div className="si-laptop-grid">
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ mode: "focus" })}>🎯 Focus Mode</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ mode: "night" })}>🌙 Night Mode</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ mode: "presentation" })}>📽 Present</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ mode: "clean" })}>🧹 Clean PC</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ action: "volume_down" })}>🔉 Vol -</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ action: "volume_up" })}>🔊 Vol +</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ action: "brightness_down" })}>🔅 Dim</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ action: "brightness_up" })}>🔆 Bright</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ action: "media_play_pause" })}>⏯ Media</button>
+              <button type="button" className="si-mini-btn" onClick={() => onLaptopCommand?.({ action: "lock_screen" })}>🔒 Lock PC</button>
+            </div>
             {telemetry ? (
               <div className="si-telemetry-panel">
                 <div className="si-telemetry-row">

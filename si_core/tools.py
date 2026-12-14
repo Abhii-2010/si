@@ -12,7 +12,7 @@ from typing import Any
 
 import psutil
 
-from si_core import memory, storage, tools_desktop, tools_files_dev, tools_web
+from si_core import laptop_control, memory, storage, tools_desktop, tools_files_dev, tools_web
 
 _BINARY_OPS = {
     ast.Add: operator.add,
@@ -208,6 +208,24 @@ def create_routine(name: str, description: str, prompt: str) -> dict[str, Any]:
     return {"ok": True, "routine": storage.upsert_routine(name=name, description=description, prompt=prompt)}
 
 
+def switch_model(model_name: str) -> dict[str, Any]:
+    """Switch SI's active AI model (e.g., 'auto', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'ollama:qwen3:4b', 'local')."""
+    from si_core import router
+    return router.switch_active_model(model_name)
+
+
+def teach_si(task_pattern: str, solution_recipe: str) -> dict[str, Any]:
+    """Teach SI's adaptive brain how to complete a task reliably in the future."""
+    from si_core import brain
+    return brain.teach_skill(task_pattern=task_pattern, solution_recipe=solution_recipe)
+
+
+def train_brain() -> dict[str, Any]:
+    """Train and consolidate SI's adaptive brain from past task history, errors, and time patterns."""
+    from si_core import brain
+    return brain.consolidate_and_train()
+
+
 ALL_TOOLS = [
     # Core & Productivity
     get_current_datetime,
@@ -224,7 +242,12 @@ ALL_TOOLS = [
     generate_daily_briefing,
     calculate_or_solve,
     create_routine,
-    # Desktop, Vision & Apps
+    switch_model,
+    teach_si,
+    train_brain,
+    # Desktop, Vision, Hardware & Apps
+    laptop_control.laptop_control,
+    laptop_control.run_laptop_mode,
     tools_desktop.capture_screen,
     tools_desktop.mouse_action,
     tools_desktop.keyboard_action,

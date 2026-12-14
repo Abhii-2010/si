@@ -177,7 +177,7 @@ export default function ProviderSettingsModal({
                 <label>
                   OPERATION MODE:
                   <select value={operationMode} onChange={(e) => setOperationMode(e.target.value)} className="si-modal-select">
-                    <option value="automatic">Automatic (Hybrid Local + Cloud)</option>
+                    <option value="automatic">Automatic (Gemini Online · Ollama Offline)</option>
                     <option value="local">Local Only (100% Offline Qwen)</option>
                     <option value="cloud">Cloud Preferred (Gemini + Local Fallback)</option>
                   </select>

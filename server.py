@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from si_core import agent, cache, connectivity, memory, proactive, providers, router, safety, storage, stt, tools, voice
+from si_core import agent, brain, cache, connectivity, laptop_control, memory, proactive, providers, router, safety, storage, stt, tools, voice
 
 BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
@@ -68,6 +68,7 @@ def _get_api_key(body: dict[str, Any] | None = None) -> str:
 
 load_env_file()
 storage.init_db()
+threading.Thread(target=brain.consolidate_and_train, daemon=True).start()
 
 app = FastAPI(title="SI Autonomous Personal Computer Agent", version="3.0.0")
 app.add_middleware(
@@ -109,6 +110,7 @@ async def get_status() -> dict[str, Any]:
         "available_models": router.list_all_selectable_models(conn),
         "has_api_key": bool(api_key and len(api_key) > 5),
         "pc_control_armed": safety.is_pc_control_armed(),
+        "full_approval": safety.is_full_approval_enabled(),
         "operation_mode": prefs.get("operation_mode", "automatic"),
         "preferred_provider": prefs.get("preferred_provider", "auto"),
         "ollama_base_url": prefs.get("ollama_base_url", "http://127.0.0.1:11434/v1"),
@@ -289,6 +291,16 @@ async def update_config(request: Request) -> dict[str, Any]:
     }
 
 
+@app.post("/api/model/switch")
+async def switch_model_endpoint(request: Request) -> dict[str, Any]:
+    body = await request.json()
+    target = str(body.get("model") or body.get("preferred_model") or "auto").strip()
+    res = await asyncio.to_thread(router.switch_active_model, target)
+    if res.get("env_updates"):
+        upsert_env_vars(res["env_updates"])
+    return res
+
+
 @app.post("/api/stt")
 async def speech_to_text(request: Request, lang: str = "") -> dict[str, Any]:
     wav_bytes = await request.body()
@@ -334,8 +346,43 @@ async def text_to_speech(request: Request) -> Response:
 @app.post("/api/control/arm")
 async def set_control_arm(request: Request) -> dict[str, Any]:
     body = await request.json()
-    armed = safety.set_pc_control_armed(bool(body.get("armed", True)))
-    return {"status": "success", "pc_control_armed": armed}
+    trust_mode = str(body.get("trust_mode") or "").strip().lower()
+    if trust_mode == "full":
+        armed = safety.set_pc_control_armed(True)
+        full_app = safety.set_full_approval(True)
+    elif trust_mode == "guarded":
+        armed = safety.set_pc_control_armed(True)
+        full_app = safety.set_full_approval(False)
+    elif trust_mode == "safe":
+        armed = safety.set_pc_control_armed(False)
+        full_app = safety.is_full_approval_enabled()
+    else:
+        armed = safety.set_pc_control_armed(bool(body["armed"])) if "armed" in body else safety.is_pc_control_armed()
+        full_app = safety.set_full_approval(bool(body["full_approval"])) if "full_approval" in body else safety.is_full_approval_enabled()
+    return {"status": "success", "pc_control_armed": armed, "full_approval": full_app}
+
+
+@app.post("/api/laptop/command")
+async def laptop_single_command(request: Request) -> dict[str, Any]:
+    body = await request.json()
+    mode_name = str(body.get("mode") or "").strip()
+    action = str(body.get("action") or "").strip()
+    value = str(body.get("value") or "")
+    if mode_name:
+        res = await asyncio.to_thread(laptop_control.run_laptop_mode, mode_name)
+        storage.log_activity("run_laptop_mode", f"Mode '{mode_name}': {'ok' if res.get('ok') else res.get('error')}")
+        return res
+    if not action:
+        raise HTTPException(status_code=400, detail="action or mode required")
+    decision, reason = safety.assess_tool_call("laptop_control", {"action": action, "value": value})
+    if decision == "block":
+        return {"ok": False, "blocked": True, "error": reason}
+    if decision == "require_approval":
+        app_req = storage.create_approval("laptop_control", {"action": action, "value": value}, reason, "high")
+        return {"ok": False, "pending_approval": True, "approval": app_req}
+    res = await asyncio.to_thread(laptop_control.laptop_control, action, value)
+    storage.log_activity("laptop_control", f"{action} {value}".strip())
+    return res
 
 
 @app.post("/api/stop")
@@ -474,9 +521,29 @@ async def get_approvals(status: str = "pending") -> dict[str, Any]:
 async def decide_approval(approval_id: str, request: Request) -> dict[str, Any]:
     body = await request.json()
     approve = bool(body.get("approve", False))
+    if bool(body.get("enable_full_approval", False)):
+        safety.set_pc_control_armed(True)
+        safety.set_full_approval(True)
     res = await asyncio.to_thread(agent.execute_approved_tool, approval_id, approve)
+    res["full_approval"] = safety.is_full_approval_enabled()
+    res["pc_control_armed"] = safety.is_pc_control_armed()
     res.update(_snapshot_state())
     return res
+
+
+@app.post("/api/approvals/approve-all")
+async def approve_all_pending() -> dict[str, Any]:
+    pending = storage.list_approvals(status="pending")
+    results = []
+    for item in pending:
+        res = await asyncio.to_thread(agent.execute_approved_tool, item["id"], True)
+        results.append(res)
+    snap = _snapshot_state()
+    snap["ok"] = True
+    snap["count"] = len(results)
+    snap["full_approval"] = safety.is_full_approval_enabled()
+    snap["pc_control_armed"] = safety.is_pc_control_armed()
+    return snap
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +644,37 @@ async def add_memory(request: Request) -> dict[str, Any]:
 async def del_memory(memory_id: int) -> dict[str, Any]:
     ok = storage.delete_memory(memory_id)
     return {"status": "success" if ok else "error", "memories": storage.list_memories()}
+
+
+@app.get("/api/brain/status")
+async def get_brain_status() -> dict[str, Any]:
+    return await asyncio.to_thread(brain.get_brain_overview)
+
+
+@app.post("/api/brain/train")
+async def train_brain_endpoint() -> dict[str, Any]:
+    res = await asyncio.to_thread(brain.consolidate_and_train)
+    overview = await asyncio.to_thread(brain.get_brain_overview)
+    return {**res, **overview}
+
+
+@app.post("/api/brain/teach")
+async def teach_brain_endpoint(request: Request) -> dict[str, Any]:
+    body = await request.json()
+    task_pattern = str(body.get("task_pattern") or "").strip()
+    solution_recipe = str(body.get("solution_recipe") or "").strip()
+    if not task_pattern or not solution_recipe:
+        raise HTTPException(status_code=400, detail="task_pattern and solution_recipe required")
+    res = await asyncio.to_thread(brain.teach_skill, task_pattern, solution_recipe)
+    overview = await asyncio.to_thread(brain.get_brain_overview)
+    return {**res, **overview}
+
+
+@app.delete("/api/brain/skills/{skill_id}")
+async def del_brain_skill(skill_id: int) -> dict[str, Any]:
+    ok = storage.delete_brain_skill(skill_id)
+    overview = await asyncio.to_thread(brain.get_brain_overview)
+    return {"status": "success" if ok else "error", **overview}
 
 
 @app.get("/api/routines")

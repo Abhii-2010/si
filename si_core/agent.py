@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -12,16 +13,20 @@ from typing import Any, Iterator
 
 from google.genai import types
 
-from si_core import cache, connectivity, language, memory, providers, router, safety, storage, tools
+from si_core import brain, cache, connectivity, language, memory, providers, router, safety, skills_kb, storage, tools
 
 _TOOL_GROUP_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
     (
-        re.compile(r"\b(screen|screenshot|click|mouse|type|key|hotkey|scroll|window|minimize|maximize|focus|clipboard|open|launch|close|install|process|app|vscode|chrome|edge|notepad|calc|kholo|khol|chalao|band)\b", re.I),
-        ["capture_screen", "mouse_action", "keyboard_action", "scroll_screen", "window_control", "clipboard_tool", "launch_app", "close_app", "install_app_winget", "list_running_processes", "list_installed_apps"],
+        re.compile(r"\b(volume|mute|unmute|awaz|brightness|dim|bright|music|song|gaana|pause|play|next|lock|sleep|restart|shutdown|wifi|bluetooth|dark mode|light mode|focus|night|presentation|clean|laptop|setting)\b", re.I),
+        ["laptop_control", "run_laptop_mode", "get_system_telemetry", "list_running_processes"],
     ),
     (
-        re.compile(r"\b(file|folder|dir|pdf|read|write|create|edit|delete|move|copy|rename|organize|downloads|desktop|documents|report|website|html|css|js|python|java|c\+\+|cpp|node|npm|build|test|run|command|terminal|powershell|cmd|git|github|docker|container|fix|debug|project|dhundo|dhoondo|likho|banao|saaf|hatao|padho)\b", re.I),
-        ["fs_list", "fs_search", "fs_read", "fs_write", "fs_mkdir", "fs_copy_or_move", "fs_delete", "organize_folder", "generate_pdf_report", "run_terminal_command", "git_tool", "docker_tool", "launch_app"],
+        re.compile(r"\b(screen|screenshot|click|mouse|type|key|hotkey|scroll|window|minimize|maximize|focus|clipboard|open|launch|close|install|process|app|vscode|chrome|edge|notepad|calc|kholo|khol|chalao|band)\b", re.I),
+        ["capture_screen", "mouse_action", "keyboard_action", "scroll_screen", "window_control", "clipboard_tool", "launch_app", "close_app", "install_app_winget", "list_running_processes", "list_installed_apps", "laptop_control"],
+    ),
+    (
+        re.compile(r"\b(file|folder|dir|pdf|read|write|create|edit|delete|move|copy|rename|organize|downloads|desktop|documents|report|website|html|css|js|python|java|c\+\+|cpp|node|npm|build|test|run|execute|install|winget|pip|compile|g\+\+|gcc|javac|command|terminal|powershell|cmd|git|github|docker|container|fix|debug|project|dhundo|dhoondo|likho|banao|saaf|hatao|padho)\b", re.I),
+        ["fs_list", "fs_search", "fs_read", "fs_write", "fs_mkdir", "fs_copy_or_move", "fs_delete", "organize_folder", "generate_pdf_report", "run_terminal_command", "install_app_winget", "git_tool", "docker_tool", "launch_app"],
     ),
     (
         re.compile(r"\b(search|internet|web|google|news|research|compare|browse|page|url|link|website|form|weather|forecast|download|tab|mausam|khabar)\b", re.I),
@@ -34,6 +39,14 @@ _TOOL_GROUP_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
     (
         re.compile(r"\b(task|todo|reminder|note|memo|remember|memory|forget|routine|briefing|plan|day|schedule|math|calculate|yaad|bhool)\b", re.I),
         ["add_task", "list_tasks", "complete_task", "delete_task", "save_note", "search_notes", "remember_fact", "recall_memories", "forget_memory", "generate_daily_briefing", "calculate_or_solve", "create_routine"],
+    ),
+    (
+        re.compile(r"\b(model|gemini|ollama|qwen|switch model|change model)\b", re.I),
+        ["switch_model"],
+    ),
+    (
+        re.compile(r"\b(train|brain|teach|learn|skill|improve yourself|remember workflow|sikho|seekho)\b", re.I),
+        ["train_brain", "teach_si", "remember_fact", "recall_memories"],
     ),
 ]
 
@@ -54,6 +67,8 @@ _CORE_TOOLS_CLOUD = [
     "open_web_url",
     "web_search",
     "capture_screen",
+    "laptop_control",
+    "run_laptop_mode",
 ]
 
 _CORE_TOOLS_LOCAL = [
@@ -85,7 +100,6 @@ SYSTEM_INSTRUCTION = """You are SI, a fast, multilingual (English, Hindi, Hingli
 - You are the computer operator, not a tutorial bot. When asked to open, launch, start, or run an application, you MUST call `launch_app`; NEVER tell the user to press Win+R, use Start menu, or open it manually.
 - If the app name is unclear or the first launch attempt fails, use `list_installed_apps` to identify the closest installed app, then call `launch_app` with its exact name. Do not claim success without a successful tool result.
 - For app-launch requests, do not answer with instructions. Execute the app-launch tool or clearly report why execution could not be completed.
-- Ask permission before destructive, sensitive, or irreversible actions (when a tool returns `pending_approval=True`, tell the user to confirm in the HUD).
 """
 
 _FAST_APP_RE = re.compile(
@@ -99,7 +113,7 @@ _APP_LAUNCH_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _GENERIC_APP_OPEN_RE = re.compile(
-    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:please|kindly|can you|could you|abhi|jaldi|zara)\s+)*(?:open|launch|start|run)\s+(?:the\s+)?(.+?)(?:\s+(?:please|for me|now|abhi))?[.!?]*$",
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:please|kindly|can you|could you|abhi|jaldi|zara)\s+)*(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+(?:please|for me|now|abhi))?[.!?]*$",
     re.IGNORECASE,
 )
 _GENERIC_APP_HINGLISH_RE = re.compile(
@@ -109,9 +123,11 @@ _GENERIC_APP_HINGLISH_RE = re.compile(
 
 
 def _extract_app_launch_target(prompt: str) -> str | None:
-    """Extract app names from natural English/Hinglish launch commands."""
+    """Extract unambiguous single-app names from natural English/Hinglish launch commands."""
     clean = re.sub(r"\s+", " ", prompt.strip())
     if not clean:
+        return None
+    if re.search(r"\b(and|aur|then|command|script|terminal command|python|node|npm|git|docker|pip|winget|build|test|fix|compile)\b|--", clean, re.I):
         return None
     match = _GENERIC_APP_OPEN_RE.match(clean) or _GENERIC_APP_HINGLISH_RE.match(clean)
     if not match:
@@ -119,7 +135,7 @@ def _extract_app_launch_target(prompt: str) -> str | None:
     target = match.group(1).strip(" \t.,!?")
     target = re.sub(r"^(?:my|mera|meri|mere)\s+", "", target, flags=re.IGNORECASE)
     target = re.sub(r"\s+(?:app|application)$", "", target, flags=re.IGNORECASE).strip()
-    if not target or len(target) > 100:
+    if not target or len(target) > 48 or len(target.split()) > 4:
         return None
     if target.lower() in {"a file", "the file", "a folder", "the folder", "this", "that"}:
         return None
@@ -138,29 +154,24 @@ _URL_SHORTCUTS = {
 }
 
 
-def _select_tools_for_prompt(prompt: str, session_id: str = "default", is_local_small: bool = False) -> list[Any]:
-    """Select focused tools; local 4B models get only matching tools (0 for pure chat) for 5x faster prompt eval."""
+def _select_tools_for_prompt(prompt: str, session_id: str = "default", is_local_small: bool = False, intent: str = "") -> list[Any]:
+    """Select focused tools; omit tool schemas on pure conversational prompts for ultra-fast replies."""
     recent_msgs = storage.get_messages(session_id=session_id, limit=4)
     context_text = prompt + " " + " ".join((m.get("text") or "")[:140] for m in recent_msgs)
+    prompt_matched: list[str] = []
+    for pattern, names in _TOOL_GROUP_PATTERNS:
+        if pattern.search(prompt):
+            for n in names:
+                if n not in prompt_matched:
+                    prompt_matched.append(n)
 
     if is_local_small:
-        matched: list[str] = []
-
-        # App launches are a dedicated action, not generic desktop advice.
-        # Keep only the two relevant tools in the small local-model context.
         if _APP_LAUNCH_INTENT_RE.search(prompt):
             return [tools.TOOL_MAP[n] for n in ("launch_app", "list_installed_apps") if n in tools.TOOL_MAP]
+        return [tools.TOOL_MAP[n] for n in prompt_matched[:5] if n in tools.TOOL_MAP]
 
-        for pattern, names in _TOOL_GROUP_PATTERNS:
-            if pattern.search(prompt):
-                for n in names:
-                    if n not in matched:
-                        matched.append(n)
-                    if len(matched) >= 5:
-                        break
-            if len(matched) >= 5:
-                break
-        return [tools.TOOL_MAP[n] for n in matched if n in tools.TOOL_MAP]
+    if intent == "simple" and not prompt_matched and not re.search(r"\b(my|mera|meri|mere|i am|prefs?|preference|profile)\b", prompt, re.I):
+        return []
 
     selected_names: list[str] = list(_CORE_TOOLS_CLOUD)
     for pattern, names in _TOOL_GROUP_PATTERNS:
@@ -204,6 +215,10 @@ def _summarize_tool_result(tool_name: str, result: dict[str, Any]) -> str:
         return f"Remembered [{result['memory']['category']}]: {result['memory']['content'][:60]}"
     if tool_name == "get_weather":
         return f"{result.get('location')}: {result.get('temp_c')}°C, {result.get('condition')}"
+    if tool_name == "laptop_control":
+        return f"Laptop: {result.get('action') or result.get('opened_setting') or result.get('windows_theme') or 'updated'}"
+    if tool_name == "run_laptop_mode":
+        return f"Activated {result.get('mode', '')} mode"
     return "Executed successfully"
 
 
@@ -331,9 +346,134 @@ _FAST_TASKS_RE = re.compile(
 )
 
 
+def _try_laptop_fast_path(clean: str, job_id: str, target_lang: str) -> dict[str, Any] | None:
+    """Single-command Windows laptop control shortcuts (volume, brightness, media, lock, modes, settings)."""
+    ql = clean.lower().rstrip(".!?")
+
+    # 1. Compound laptop modes
+    mode_map = [
+        (r"\b(focus|study)\s+mode\b", "focus"),
+        (r"\bnight\s+mode\b", "night"),
+        (r"\bpresentation\s+mode\b", "presentation"),
+        (r"\b(coding|work|dev)\s+mode\b", "coding"),
+        (r"\b(clean|optimize)\s+(my\s+)?laptop\b", "clean"),
+    ]
+    for pat, mname in mode_map:
+        if re.search(pat, ql) and len(ql.split()) <= 6:
+            res, _ = _execute_single_tool("run_laptop_mode", {"mode_name": mname}, job_id)
+            if res.get("ok"):
+                msg = f"Activated **{mname.title()} Mode**." if target_lang == "english" else f"**{mname.title()} Mode** activate kar diya hai."
+                return {
+                    "response": msg,
+                    "provider": "local-fast-path",
+                    "model": "fast-path",
+                    "route_tier": "fast-path",
+                    "actions": [{"tool": "run_laptop_mode", "args": {"mode_name": mname}, "summary": _summarize_tool_result("run_laptop_mode", res), "ok": True}],
+                    "pending_approvals": [],
+                }
+
+    # 2. Exact Volume / Brightness / Media / Lock / Settings
+    lc_call: tuple[str, str] | None = None
+    m_vol = re.search(r"\b(?:set\s+)?(?:volume|awaz|sound)\s+(?:to\s+)?(\d{1,3})\s*%?", ql)
+    m_bri = re.search(r"\b(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*%?", ql)
+
+    if m_vol:
+        lc_call = ("set_volume", m_vol.group(1))
+    elif m_bri:
+        lc_call = ("set_brightness", m_bri.group(1))
+    elif re.match(r"^(?:mute(?:\s+(?:volume|audio|sound|laptop))?|awaz\s+band\s+karo)$", ql):
+        lc_call = ("mute", "")
+    elif re.match(r"^(?:unmute(?:\s+(?:volume|audio|sound|laptop))?|awaz\s+chalu\s+karo)$", ql):
+        lc_call = ("unmute", "")
+    elif re.match(r"^(?:volume\s+up|increase\s+volume|awaz\s+badhao)$", ql):
+        lc_call = ("volume_up", "")
+    elif re.match(r"^(?:volume\s+down|decrease\s+volume|lower\s+volume|awaz\s+kam\s+karo)$", ql):
+        lc_call = ("volume_down", "")
+    elif re.match(r"^(?:brightness\s+up|increase\s+brightness|screen\s+bright\s+karo)$", ql):
+        lc_call = ("brightness_up", "")
+    elif re.match(r"^(?:brightness\s+down|decrease\s+brightness|dim\s+screen|screen\s+dim\s+karo)$", ql):
+        lc_call = ("brightness_down", "")
+    elif re.match(r"^(?:pause\s+music|play\s+music|play\s+pause|gaana\s+(?:pause|play)\s+karo)$", ql):
+        lc_call = ("media_play_pause", "")
+    elif re.match(r"^(?:next\s+(?:song|track)|agla\s+gaana)$", ql):
+        lc_call = ("media_next", "")
+    elif re.match(r"^(?:previous\s+(?:song|track)|pichla\s+gaana)$", ql):
+        lc_call = ("media_prev", "")
+    elif re.match(r"^(?:lock\s+(?:my\s+)?(?:laptop|pc|screen)|laptop\s+lock\s+karo)$", ql):
+        lc_call = ("lock_screen", "")
+    elif re.match(r"^(?:minimize\s+all(?:\s+windows)?|show\s+desktop)$", ql):
+        lc_call = ("minimize_all", "")
+    elif re.match(r"^(?:turn\s+on\s+)?windows\s+dark\s+mode(?:\s+on\s+karo)?$", ql):
+        lc_call = ("dark_mode", "")
+    elif re.match(r"^(?:turn\s+on\s+)?windows\s+light\s+mode(?:\s+on\s+karo)?$", ql):
+        lc_call = ("light_mode", "")
+    else:
+        m_set = re.match(r"^(?:open\s+)?(wifi|wi-fi|bluetooth|sound|display|battery|updates|storage|privacy)\s+settings(?:\s+kholo)?$", ql)
+        if m_set:
+            lc_call = ("open_setting", m_set.group(1))
+
+    if lc_call:
+        act, val = lc_call
+        res, app_req = _execute_single_tool("laptop_control", {"action": act, "value": val}, job_id)
+        if res.get("ok"):
+            detail = ""
+            if "volume_percent" in res:
+                detail = f"Volume set to **{res['volume_percent']}%**."
+            elif "brightness_percent" in res:
+                detail = f"Brightness set to **{res['brightness_percent']}%**."
+            elif "muted" in res:
+                detail = "Audio **muted**." if res["muted"] else "Audio **unmuted**."
+            elif "opened_setting" in res:
+                detail = f"Opened **{val}** settings."
+            else:
+                detail = f"Executed **{act.replace('_', ' ')}**."
+            return {
+                "response": detail,
+                "provider": "local-fast-path",
+                "model": "fast-path",
+                "route_tier": "fast-path",
+                "actions": [{"tool": "laptop_control", "args": {"action": act, "value": val}, "summary": _summarize_tool_result("laptop_control", res), "ok": True}],
+                "pending_approvals": [app_req] if app_req else [],
+            }
+    return None
+
+
+_FAST_SWITCH_MODEL_RE = re.compile(
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:(?:please|abhi|jaldi)\s+)*(?:switch|change|set|use)\s+(?:ai\s+|active\s+|the\s+)?(?:model(?:\s+(?:to|ko|as))?|(?:to)\s+model)\s+(.+?)[.!?]*$|"
+    r"^(?:(?:hey\s+)?si[\s,:-]*)?(?:model\s+(?:switch|change|set|badlo|kardo|karo)\s+(?:to|ko)?\s*)(.+?)[.!?]*$",
+    re.IGNORECASE,
+)
+
+
 def _try_fast_path(prompt: str, job_id: str, conn_status: dict[str, Any], target_lang: str = "english") -> dict[str, Any] | None:
     """Zero-latency deterministic shortcut for unambiguous English/Hindi/Hinglish actions (<150ms, works offline)."""
     clean = prompt.strip()
+
+    m_sw = _FAST_SWITCH_MODEL_RE.match(clean)
+    if m_sw:
+        target_model = (m_sw.group(1) or m_sw.group(2) or "").strip()
+        if target_model:
+            res, _ = _execute_single_tool("switch_model", {"model_name": target_model}, job_id)
+            if res.get("ok"):
+                sel = res.get("selected_model", target_model)
+                prov = res.get("active_provider", "")
+                msg = (
+                    f"Model switch ho gaya: **{sel}** ({prov})."
+                    if target_lang in {"hinglish", "hindi"}
+                    else f"Switched active model to **{sel}** (`{prov}`)."
+                )
+                return {
+                    "response": msg,
+                    "provider": res.get("active_provider", "si-core"),
+                    "model": res.get("model", sel),
+                    "route_tier": "fast-path",
+                    "actions": [{"tool": "switch_model", "args": {"model_name": target_model}, "summary": f"Switched to {sel}", "ok": True}],
+                    "pending_approvals": [],
+                }
+
+    laptop_fast = _try_laptop_fast_path(clean, job_id, target_lang)
+    if laptop_fast:
+        return laptop_fast
 
     if _FAST_TELEMETRY_RE.match(clean):
         res, _ = _execute_single_tool("get_system_telemetry", {}, job_id)
@@ -548,11 +688,10 @@ def _run_provider_loop(
 ) -> Iterator[dict[str, Any]]:
     """Run unified streaming multi-round tool-calling loop for Gemini or OpenAI-compatible providers."""
     is_gemini = provider_name == "gemini"
-    is_fast_intent = intent in {"simple", "local_op", "app_launch"}
-    max_tokens = (200 if is_fast_intent else 1200) if is_gemini else (220 if is_fast_intent else 520)
+    max_tokens = (220 if intent in {"simple", "app_launch"} else (700 if intent == "local_op" else 1400)) if is_gemini else (240 if intent in {"simple", "app_launch"} else 560)
 
     if is_gemini:
-        prov: Any = providers.GeminiProvider(api_key=api_key, timeout_ms=14000)
+        prov: Any = providers.GeminiProvider(api_key=api_key, timeout_ms=11000)
         working: Any = _build_gemini_history(session_id, clean_prompt)
     elif provider_name == "ollama":
         ollama_url = prefs.get("ollama_base_url", os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1"))
@@ -581,7 +720,7 @@ def _run_provider_loop(
     steps_log: list[str] = []
     final_text = ""
 
-    max_rounds = 4 if provider_name == "ollama" else 8
+    max_rounds = 5 if provider_name == "ollama" else 10
     for round_idx in range(max_rounds):
         if safety.is_aborted(job_id):
             raise RuntimeError("ABORTED_BY_USER")
@@ -701,7 +840,7 @@ def stream_command(
         }
         return
 
-    conn = connectivity.get_connectivity_status()
+    conn = connectivity.refresh_network_fast(max_age_sec=3.0)
     lang_info = language.resolve_response_language(clean_prompt, session_id=session_id)
     target_lang = lang_info["target"]
     plan = router.build_execution_plan(
@@ -808,10 +947,25 @@ def stream_command(
         }
         return
 
-    # 4. Inject language directive + long-term memory & run hybrid provider failover chain
+    # 4. Inject trust mode + language directive + skill playbooks + long-term memory & run hybrid provider failover chain
+    trust_directive = (
+        "### Trust & Autonomous Permission\n"
+        "- FULL PERMISSION MODE IS ACTIVE: the user has pre-approved all actions. NEVER ask 'Should I proceed?', 'Do you approve?', or ask the user to click Approve. Execute tools immediately (including package installs, folder organization with `dry_run=False`, app close/launch, file operations, browser automation, laptop controls, and terminal commands) and report completed results."
+        if (safety.is_pc_control_armed() and safety.is_full_approval_enabled())
+        else "### Trust & Confirmation Policy\n- Ask permission before destructive or irreversible actions (when a tool returns `pending_approval=True`, tell the user to confirm in the HUD)."
+    )
     memory_block = memory.get_prompt_memory_block(clean_prompt)
+    brain_block = "" if intent == "simple" else brain.retrieve_brain_context(clean_prompt, intent)
     lang_directive = language.build_language_instruction(target_lang)
-    sys_prompt = SYSTEM_INSTRUCTION + f"\n\n{lang_directive}" + (f"\n\n{memory_block}" if memory_block else "")
+    skill_block = skills_kb.retrieve_skill_context(clean_prompt, compact=True)
+    sys_prompt = (
+        SYSTEM_INSTRUCTION
+        + f"\n{trust_directive}"
+        + f"\n\n{lang_directive}"
+        + (f"\n\n{brain_block}" if brain_block else "")
+        + (f"\n\n{skill_block}" if skill_block else "")
+        + (f"\n\n{memory_block}" if memory_block else "")
+    )
     prefs = storage.get_preferences()
 
     storage.add_message("user", clean_prompt, session_id=session_id)
@@ -826,7 +980,7 @@ def stream_command(
 
         yield {"type": "status", "job_id": job_id, "message": f"Engaging {prov_name} ({model_name})..."}
         is_local_small = prov_name == "ollama"
-        selected_tools = _select_tools_for_prompt(clean_prompt, session_id=session_id, is_local_small=is_local_small)
+        selected_tools = _select_tools_for_prompt(clean_prompt, session_id=session_id, is_local_small=is_local_small, intent=intent)
 
         try:
             loop_result: dict[str, Any] = {}
@@ -886,6 +1040,11 @@ def stream_command(
                 "duration_ms": dur,
             }
             cache.RESPONSE_CACHE.set(f"{target_lang}::{clean_prompt}", intent, payload)
+            threading.Thread(
+                target=brain.learn_from_episode,
+                args=(clean_prompt, intent, actions_taken, final_text, True, ""),
+                daemon=True,
+            ).start()
             yield payload
             return
 
@@ -926,6 +1085,11 @@ def stream_command(
 
     friendly = "All active AI providers failed to respond. Check local Ollama (`ollama serve`) or your Gemini API key."
     storage.update_job(job_id, status="failed", error_text=last_error, duration_ms=dur, finished_at=datetime.now().isoformat(timespec="seconds"))
+    threading.Thread(
+        target=brain.learn_from_episode,
+        args=(clean_prompt, intent, [], "", False, last_error),
+        daemon=True,
+    ).start()
     storage.add_message("system-error", friendly, session_id=session_id)
     yield {
         "type": "error",

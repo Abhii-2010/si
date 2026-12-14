@@ -166,6 +166,29 @@ def init_db() -> None:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS brain_skills (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    pattern_key TEXT NOT NULL UNIQUE,
+                    task_example TEXT NOT NULL,
+                    solution_recipe TEXT NOT NULL,
+                    tools_json TEXT DEFAULT '[]',
+                    time_bucket TEXT NOT NULL DEFAULT 'all',
+                    success_count INTEGER NOT NULL DEFAULT 1,
+                    fail_count INTEGER NOT NULL DEFAULT 0,
+                    confidence REAL NOT NULL DEFAULT 0.67,
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS brain_lessons (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    error_sig TEXT NOT NULL UNIQUE,
+                    failed_action TEXT NOT NULL,
+                    fix_recipe TEXT NOT NULL,
+                    hit_count INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             count = conn.execute("SELECT COUNT(*) FROM routines").fetchone()[0]
@@ -177,6 +200,7 @@ def init_db() -> None:
                     )
             defaults = {
                 "pc_control_armed": "true",
+                "full_approval": "true",
                 "operation_mode": "automatic",
                 "preferred_provider": "auto",
                 "ollama_base_url": "http://127.0.0.1:11434/v1",
@@ -767,3 +791,130 @@ def get_activity_log(limit: int = 40) -> list[dict[str, Any]]:
                 (limit,),
             ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Adaptive Brain Skills & Error Lessons
+# ---------------------------------------------------------------------------
+
+def _deserialize_brain_skill(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    try:
+        d["tools"] = json.loads(d.pop("tools_json", "[]") or "[]")
+    except json.JSONDecodeError:
+        d["tools"] = []
+    return d
+
+
+def upsert_brain_skill(
+    pattern_key: str,
+    task_example: str,
+    solution_recipe: str,
+    tools_used: list[str] | None = None,
+    time_bucket: str = "all",
+    succeeded: bool = True,
+) -> dict[str, Any]:
+    now = _now_iso()
+    tools_json = json.dumps(tools_used or [])
+    with _DB_LOCK:
+        with _connect() as conn:
+            existing = conn.execute("SELECT * FROM brain_skills WHERE pattern_key = ?", (pattern_key,)).fetchone()
+            if existing:
+                succ = int(existing["success_count"]) + (1 if succeeded else 0)
+                fail = int(existing["fail_count"]) + (0 if succeeded else 1)
+                conf = round((succ + 1.0) / (succ + fail + 2.0), 3)
+                new_recipe = solution_recipe if (succeeded and solution_recipe) else existing["solution_recipe"]
+                new_tools = tools_json if (succeeded and tools_used) else existing["tools_json"]
+                new_bucket = time_bucket if time_bucket != "all" else existing["time_bucket"]
+                conn.execute(
+                    "UPDATE brain_skills SET task_example = ?, solution_recipe = ?, tools_json = ?, time_bucket = ?, "
+                    "success_count = ?, fail_count = ?, confidence = ?, last_used_at = ? WHERE id = ?",
+                    (task_example[:180], new_recipe[:500], new_tools, new_bucket, succ, fail, conf, now, existing["id"]),
+                )
+                row_id = existing["id"]
+            else:
+                succ = 1 if succeeded else 0
+                fail = 0 if succeeded else 1
+                conf = round((succ + 1.0) / (succ + fail + 2.0), 3)
+                cur = conn.execute(
+                    "INSERT INTO brain_skills (pattern_key, task_example, solution_recipe, tools_json, time_bucket, "
+                    "success_count, fail_count, confidence, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (pattern_key, task_example[:180], solution_recipe[:500], tools_json, time_bucket, succ, fail, conf, now, now),
+                )
+                row_id = int(cur.lastrowid)
+            conn.commit()
+            row = conn.execute("SELECT * FROM brain_skills WHERE id = ?", (row_id,)).fetchone()
+    assert row is not None
+    return _deserialize_brain_skill(row)
+
+
+def list_brain_skills(limit: int = 80) -> list[dict[str, Any]]:
+    with _DB_LOCK:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM brain_skills ORDER BY confidence DESC, success_count DESC, last_used_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    return [_deserialize_brain_skill(r) for r in rows]
+
+
+def delete_brain_skill(skill_id: int) -> bool:
+    with _DB_LOCK:
+        with _connect() as conn:
+            cur = conn.execute("DELETE FROM brain_skills WHERE id = ?", (skill_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
+
+def upsert_brain_lesson(error_sig: str, failed_action: str, fix_recipe: str) -> dict[str, Any]:
+    now = _now_iso()
+    with _DB_LOCK:
+        with _connect() as conn:
+            existing = conn.execute("SELECT * FROM brain_lessons WHERE error_sig = ?", (error_sig,)).fetchone()
+            if existing:
+                hits = int(existing["hit_count"]) + 1
+                conn.execute(
+                    "UPDATE brain_lessons SET failed_action = ?, fix_recipe = ?, hit_count = ?, updated_at = ? WHERE id = ?",
+                    (failed_action[:220], fix_recipe[:400], hits, now, existing["id"]),
+                )
+                row_id = existing["id"]
+            else:
+                cur = conn.execute(
+                    "INSERT INTO brain_lessons (error_sig, failed_action, fix_recipe, hit_count, updated_at) VALUES (?, ?, ?, 1, ?)",
+                    (error_sig[:180], failed_action[:220], fix_recipe[:400], now),
+                )
+                row_id = int(cur.lastrowid)
+            conn.commit()
+            row = conn.execute("SELECT * FROM brain_lessons WHERE id = ?", (row_id,)).fetchone()
+    assert row is not None
+    return dict(row)
+
+
+def list_brain_lessons(limit: int = 40) -> list[dict[str, Any]]:
+    with _DB_LOCK:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM brain_lessons ORDER BY hit_count DESC, updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_brain_stats() -> dict[str, Any]:
+    with _DB_LOCK:
+        with _connect() as conn:
+            s_row = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(SUM(success_count), 0) AS ok_cnt, "
+                "COALESCE(SUM(fail_count), 0) AS err_cnt, COALESCE(AVG(confidence), 0.0) AS avg_conf FROM brain_skills"
+            ).fetchone()
+            l_row = conn.execute("SELECT COUNT(*) AS cnt FROM brain_lessons").fetchone()
+    ok_cnt = int(s_row["ok_cnt"] or 0)
+    err_cnt = int(s_row["err_cnt"] or 0)
+    total = ok_cnt + err_cnt
+    return {
+        "skills_count": int(s_row["cnt"] or 0),
+        "lessons_count": int(l_row["cnt"] or 0),
+        "episodes_trained": total,
+        "success_rate": round((ok_cnt / total) * 100, 1) if total > 0 else 100.0,
+        "avg_confidence": round(float(s_row["avg_conf"] or 0.0) * 100, 1),
+    }

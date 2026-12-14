@@ -46,6 +46,9 @@ def _resolve_user_path(raw_path: str) -> Path:
     low = s.lower()
     if low in _FOLDER_ALIASES:
         return _FOLDER_ALIASES[low].resolve()
+    if s == "~" or s.startswith(("~/", "~\\")):
+        rel = s[2:] if len(s) > 1 else ""
+        return (Path.home() / rel).resolve()
     p = Path(os.path.expandvars(s)).expanduser()
     if not p.is_absolute():
         p = (BASE_DIR / p).resolve()
@@ -315,25 +318,34 @@ def run_terminal_command(
     command: str,
     cwd: str = ".",
     shell: str = "powershell",
-    timeout: int = 30,
+    timeout: int = 60,
 ) -> dict[str, Any]:
-    """Execute a PowerShell or CMD command for development, builds, testing, or diagnostics.
+    """Execute a PowerShell or CMD command for development, builds, testing, installs, or diagnostics.
 
     Args:
         command: Command string to execute.
-        cwd: Working directory path or alias (defaults to workspace root).
+        cwd: Working directory path or alias ('workspace', 'Desktop', 'Downloads', 'Documents', '~').
         shell: 'powershell' or 'cmd'.
-        timeout: Timeout in seconds (max 120).
+        timeout: Timeout in seconds (default 60, max 300).
     """
+    from si_core import brain
+
     work_dir = _resolve_user_path(cwd)
     if not work_dir.exists() or not work_dir.is_dir():
         return {"ok": False, "error": f"Working directory not found: {work_dir}"}
 
-    t_sec = max(1, min(int(timeout), 120))
-    if shell.strip().lower() == "cmd":
+    t_sec = max(1, min(int(timeout), 300))
+    use_shell = shell.strip().lower()
+    has_chain_ops = "&&" in command or "||" in command
+    looks_like_ps = bool(
+        re.search(r"(\$[A-Za-z_]|Get-|Set-|New-|Start-|Stop-|Invoke-|Select-|Where-|Remove-|Write-Host|Test-Path)", command, re.I)
+    )
+
+    if use_shell == "cmd" or (has_chain_ops and not looks_like_ps):
         args = ["cmd.exe", "/c", command]
     else:
-        args = ["powershell.exe", "-NoProfile", "-Command", command]
+        ps_cmd = f"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {command}"
+        args = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd]
 
     env = os.environ.copy()
     venv_scripts = BASE_DIR / ".venv" / "Scripts"
@@ -354,13 +366,19 @@ def run_terminal_command(
     safety.register_process(proc)
     try:
         stdout, stderr = proc.communicate(timeout=t_sec)
-        return {
-            "ok": proc.returncode == 0,
+        ok = proc.returncode == 0
+        out: dict[str, Any] = {
+            "ok": ok,
             "exit_code": proc.returncode,
             "cwd": str(work_dir),
             "stdout": stdout[-6000:],
             "stderr": stderr[-3000:],
         }
+        if not ok:
+            fix_hint = brain.find_fix_for_error(f"{stderr}\n{stdout}")
+            if fix_hint:
+                out["brain_fix_hint"] = fix_hint
+        return out
     except subprocess.TimeoutExpired:
         proc.kill()
         return {"ok": False, "error": f"Command timed out after {t_sec}s."}
