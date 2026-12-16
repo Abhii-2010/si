@@ -249,6 +249,8 @@ ALL_TOOLS = [
     laptop_control.laptop_control,
     laptop_control.run_laptop_mode,
     tools_desktop.capture_screen,
+    tools_desktop.ocr_screen_read,
+    tools_desktop.verify_screen_change,
     tools_desktop.mouse_action,
     tools_desktop.keyboard_action,
     tools_desktop.scroll_screen,

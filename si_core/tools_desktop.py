@@ -54,7 +54,7 @@ import pygetwindow as gw
 import pyperclip
 from PIL import Image
 
-from si_core import safety, storage
+from si_core import safety, storage, vision
 
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.05
@@ -94,15 +94,22 @@ def _resolve_vscode() -> list[str] | None:
     return None
 
 
-def capture_screen(question: str = "", region: str = "") -> dict[str, Any]:
-    """Capture a screenshot of the Windows desktop (or a region 'x,y,w,h') and optionally analyze it with Vision AI.
+def capture_screen(
+    question: str = "",
+    region: str = "",
+    allow_cloud: bool | None = None,
+    run_ocr: bool = True,
+) -> dict[str, Any]:
+    """Capture a screenshot of the Windows desktop (or a region 'x,y,w,h'), run offline WinRT OCR, and optionally analyze with Vision AI when permitted by privacy policy.
 
     Args:
         question: Optional question to answer by visually inspecting the screenshot.
         region: Optional crop rectangle as 'x,y,width,height'. Leave empty for full primary screen.
+        allow_cloud: Explicitly permit or forbid Gemini Cloud vision (defaults to active privacy policy).
+        run_ocr: Run offline Windows WinRT OCR on the screenshot (default True).
     """
     storage.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:18]
     out_file = storage.SCREENSHOTS_DIR / f"screen_{ts}.png"
 
     with mss.mss() as sct:
@@ -123,35 +130,50 @@ def capture_screen(question: str = "", region: str = "") -> dict[str, Any]:
     except Exception:
         pass
 
-    vision_analysis = ""
-    if question.strip():
-        api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if api_key and api_key != "your_gemini_api_key_here":
-            try:
-                from google import genai
-                from google.genai import types
+    ocr_data = vision.extract_screen_text(out_file) if run_ocr else {"ok": False, "text": "", "language": ""}
+    ocr_text = str(ocr_data.get("text") or "")
 
-                client = genai.Client(
-                    api_key=api_key,
-                    http_options=types.HttpOptions(timeout=15000, retry_options=types.HttpRetryOptions(attempts=1)),
-                )
-                png_bytes = out_file.read_bytes()
-                for m in ("gemini-3.5-flash", "gemini-3.6-flash"):
-                    try:
-                        resp = client.models.generate_content(
-                            model=m,
-                            contents=[
-                                types.Part.from_bytes(data=png_bytes, mime_type="image/png"),
-                                f"Screen resolution is {width}x{height}. Active window: '{active_win}'. {question}",
-                            ],
-                        )
-                        vision_analysis = (resp.text or "").strip()
-                        if vision_analysis:
-                            break
-                    except Exception:
-                        continue
-            except Exception as exc:
-                vision_analysis = f"Vision analysis error: {exc}"
+    vision_analysis = ""
+    cloud_used = False
+    cloud_permitted, privacy_reason = vision.check_screenshot_cloud_permission(
+        ocr_text,
+        active_win,
+        allow_cloud=allow_cloud,
+    )
+    if question.strip():
+        if not cloud_permitted:
+            vision_analysis = f"[LOCAL OFFLINE OCR ONLY — {privacy_reason}]\n{ocr_text[:2000]}"
+        else:
+            api_key = os.getenv("GEMINI_API_KEY", "").strip()
+            if api_key and api_key != "your_gemini_api_key_here":
+                try:
+                    from google import genai
+                    from google.genai import types
+
+                    client = genai.Client(
+                        api_key=api_key,
+                        http_options=types.HttpOptions(timeout=15000, retry_options=types.HttpRetryOptions(attempts=1)),
+                    )
+                    png_bytes = out_file.read_bytes()
+                    for m in ("gemini-3.5-flash", "gemini-3.6-flash"):
+                        try:
+                            resp = client.models.generate_content(
+                                model=m,
+                                contents=[
+                                    types.Part.from_bytes(data=png_bytes, mime_type="image/png"),
+                                    f"Screen resolution is {width}x{height}. Active window: '{active_win}'. {question}",
+                                ],
+                            )
+                            vision_analysis = (resp.text or "").strip()
+                            if vision_analysis:
+                                cloud_used = True
+                                break
+                        except Exception:
+                            continue
+                except Exception as exc:
+                    vision_analysis = f"Vision analysis error: {exc}"
+            elif ocr_text:
+                vision_analysis = f"[OFFLINE OCR]\n{ocr_text[:2000]}"
 
     return {
         "ok": True,
@@ -160,8 +182,75 @@ def capture_screen(question: str = "", region: str = "") -> dict[str, Any]:
         "screenshot_url": f"/api/screenshots/{out_file.name}",
         "resolution": f"{width}x{height}",
         "active_window": active_win,
+        "ocr_text": ocr_text[:3000],
+        "ocr_language": ocr_data.get("language", ""),
+        "vision_cloud_used": cloud_used,
+        "cloud_permitted": cloud_permitted,
+        "privacy_guard": privacy_reason,
         "vision_analysis": vision_analysis,
     }
+
+
+def ocr_screen_read(image_path: str = "", query: str = "") -> dict[str, Any]:
+    """Read visible screen text offline with Windows WinRT OCR and optionally ground matching UI text coordinates.
+
+    Args:
+        image_path: Existing screenshot path; if omitted, captures the current screen offline.
+        query: Optional text string to locate bounding boxes and center coordinates for clicking.
+    """
+    shot_url = ""
+    target = Path(image_path) if image_path.strip() else None
+    if target is None:
+        cap = capture_screen(question="", allow_cloud=False, run_ocr=False)
+        if not cap.get("ok"):
+            return cap
+        target = Path(cap["path"])
+        shot_url = cap.get("screenshot_url", "")
+
+    if query.strip():
+        res = vision.ground_text_on_screen(target, query)
+        if shot_url:
+            res["screenshot_url"] = shot_url
+        res["path"] = str(target)
+        return res
+
+    res = vision.extract_screen_text(target)
+    if shot_url:
+        res["screenshot_url"] = shot_url
+    return res
+
+
+def verify_screen_change(
+    before_path: str,
+    after_path: str = "",
+    expected_text: str = "",
+) -> dict[str, Any]:
+    """Verify visually offline whether the screen changed between two screenshots and optionally check expected text.
+
+    Args:
+        before_path: Path to earlier screenshot PNG.
+        after_path: Path to later screenshot PNG (captures a new offline screenshot if omitted).
+        expected_text: Optional text expected to appear after the action via offline OCR.
+    """
+    shot_url = ""
+    after_target = Path(after_path) if after_path.strip() else None
+    if after_target is None:
+        cap = capture_screen(question="", allow_cloud=False, run_ocr=False)
+        if not cap.get("ok"):
+            return cap
+        after_target = Path(cap["path"])
+        shot_url = cap.get("screenshot_url", "")
+
+    diff = vision.compare_screenshots(before_path, after_target)
+    if not diff.get("ok"):
+        return diff
+    if shot_url:
+        diff["after_screenshot_url"] = shot_url
+    if expected_text.strip():
+        grounded = vision.ground_text_on_screen(after_target, expected_text)
+        diff["expected_text_found"] = bool(grounded.get("ok"))
+        diff["expected_text_matches"] = grounded.get("matches", [])[:5]
+    return diff
 
 
 def mouse_action(
