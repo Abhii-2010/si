@@ -510,22 +510,36 @@ export default function CommandCenterDrawer({
             )}
 
             <div className="si-section-divider">MODEL INTELLIGENCE TELEMETRY ({privacyPolicy.toUpperCase()})</div>
-            {intelTelemetry?.summary ? (
+            {intelTelemetry && (intelTelemetry.total_calls > 0 || (intelTelemetry.models && intelTelemetry.models.length > 0)) ? (
               <div className="si-telemetry-panel">
                 <div className="si-telemetry-row">
                   <span>CALLS / FALLBACKS</span>
-                  <strong>{intelTelemetry.summary.total_calls} calls · {intelTelemetry.summary.fallback_count} fallbacks</strong>
+                  <strong>{intelTelemetry.total_calls} calls · {intelTelemetry.fallback_events || 0} fallbacks</strong>
                 </div>
-                <div className="si-telemetry-row">
-                  <span>AVG LATENCY / TTFT</span>
-                  <strong>
-                    {intelTelemetry.summary.avg_latency_ms} ms · TTFT {intelTelemetry.summary.avg_ttft_ms} ms
-                  </strong>
-                </div>
-                <div className="si-telemetry-row">
-                  <span>EST. CLOUD COST</span>
-                  <strong>${Number(intelTelemetry.summary.est_cost_usd || 0).toFixed(5)}</strong>
-                </div>
+                {(intelTelemetry.total_reported_input_tokens != null || intelTelemetry.total_reported_output_tokens != null) && (
+                  <div className="si-telemetry-row">
+                    <span>REPORTED TOKENS (IN / OUT)</span>
+                    <strong>{intelTelemetry.total_reported_input_tokens ?? 0} / {intelTelemetry.total_reported_output_tokens ?? 0}</strong>
+                  </div>
+                )}
+                {intelTelemetry.resources?.pool_limits && (
+                  <div className="si-telemetry-row">
+                    <span>CONCURRENCY SLOTS</span>
+                    <strong>
+                      Ollama≤{intelTelemetry.resources.pool_limits.ollama_max_concurrent} · Gemini≤{intelTelemetry.resources.pool_limits.gemini_max_concurrent} · Workers={intelTelemetry.resources.pool_limits.background_workers}
+                    </strong>
+                  </div>
+                )}
+                {Array.isArray(intelTelemetry.models) && intelTelemetry.models.map((m) => (
+                  <div key={`${m.provider}:${m.model}`} className="si-telemetry-row">
+                    <span>{m.provider}/{m.model}</span>
+                    <strong>
+                      {m.calls}x · {m.avg_latency_ms}ms
+                      {m.avg_ttft_ms != null ? ` (TTFT ${m.avg_ttft_ms}ms)` : ""}
+                      {m.estimated_cost_usd != null ? ` · $${Number(m.estimated_cost_usd).toFixed(5)}` : ""}
+                    </strong>
+                  </div>
+                ))}
                 {Array.isArray(intelTelemetry.recent) && intelTelemetry.recent.slice(0, 6).map((row) => (
                   <div key={row.id} className="si-activity-row" style={{ marginTop: "4px" }}>
                     <span className={`si-act-badge ${row.success ? "ok" : "err"}`}>
@@ -533,15 +547,18 @@ export default function CommandCenterDrawer({
                     </span>
                     <span className="si-act-summary">
                       {row.latency_ms}ms
-                      {row.total_tokens != null ? ` · ${row.total_tokens} tok` : ""}
-                      {row.fallback_used ? " · fallback" : ""}
-                      {row.error ? ` · ${row.error}` : ""}
+                      {row.input_tokens != null && row.output_tokens != null ? ` · ${row.input_tokens + row.output_tokens} tok` : ""}
+                      {row.fallback_from ? ` · from ${row.fallback_from}` : ""}
+                      {row.error_text ? ` · ${row.error_text}` : ""}
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="si-empty-hint">No model telemetry recorded yet.</p>
+              <p className="si-empty-hint">
+                No model telemetry recorded yet
+                {intelTelemetry?.resources?.capacity?.reason ? ` · ${intelTelemetry.resources.capacity.reason}` : "."}
+              </p>
             )}
 
             <div className="si-section-divider">RECENT EXECUTION AUDIT</div>
