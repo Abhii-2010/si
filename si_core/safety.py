@@ -15,6 +15,7 @@ EMERGENCY_STOP_EVENT = threading.Event()
 _PROC_LOCK = threading.Lock()
 _ACTIVE_PROCS: set[subprocess.Popen[Any]] = set()
 _JOB_CANCEL_EVENTS: dict[str, threading.Event] = {}
+_JOB_PAUSE_EVENTS: dict[str, threading.Event] = {}
 
 _CRITICAL_DESTRUCTIVE_RE = re.compile(
     r"(\bformat\b|\bdiskpart\b|\bshutdown\b|\bRestart-Computer\b|\bStop-Computer\b|"
@@ -124,11 +125,65 @@ def get_job_cancel_event(job_id: str) -> threading.Event:
         return ev
 
 
+def get_job_pause_event(job_id: str) -> threading.Event:
+    with _PROC_LOCK:
+        ev = _JOB_PAUSE_EVENTS.get(job_id)
+        if ev is None:
+            ev = threading.Event()
+            _JOB_PAUSE_EVENTS[job_id] = ev
+        return ev
+
+
+def pause_job(job_id: str) -> bool:
+    """Pause an active job/plan safely until resumed or cancelled."""
+    if not job_id:
+        return False
+    get_job_pause_event(job_id).set()
+    job = storage.get_job(job_id)
+    if job and job["status"] in {"queued", "running"}:
+        storage.update_job(job_id, status="paused")
+    storage.log_activity("job_pause", f"Paused job {job_id}", "warn")
+    return True
+
+
+def resume_job(job_id: str) -> bool:
+    """Resume a paused job/plan."""
+    if not job_id:
+        return False
+    get_job_pause_event(job_id).clear()
+    job = storage.get_job(job_id)
+    if job and job["status"] == "paused":
+        storage.update_job(job_id, status="running")
+    storage.log_activity("job_resume", f"Resumed job {job_id}")
+    return True
+
+
+def is_paused(job_id: str | None = None) -> bool:
+    return bool(job_id and get_job_pause_event(job_id).is_set())
+
+
+def wait_while_paused(job_id: str | None = None, *, poll_sec: float = 0.2, max_wait_sec: float | None = None) -> bool:
+    """Block cooperatively while job is paused; returns True if aborted while waiting, False when resumed."""
+    if not job_id:
+        return is_aborted(job_id)
+    import time as _time
+
+    start = _time.monotonic()
+    while is_paused(job_id):
+        if is_aborted(job_id):
+            return True
+        if max_wait_sec is not None and (_time.monotonic() - start) >= max_wait_sec:
+            return False
+        _time.sleep(max(0.05, min(float(poll_sec), 1.0)))
+    return is_aborted(job_id)
+
+
 def cancel_job(job_id: str) -> bool:
     ev = get_job_cancel_event(job_id)
     ev.set()
+    get_job_pause_event(job_id).clear()
     job = storage.get_job(job_id)
-    if job and job["status"] in {"queued", "running", "waiting_approval"}:
+    if job and job["status"] in {"queued", "running", "paused", "waiting_approval"}:
         storage.update_job(job_id, status="cancelled", error_text="Cancelled by user")
         storage.log_activity("job_cancel", f"Cancelled job {job_id}: {job['title']}", "warn")
         return True
@@ -150,6 +205,8 @@ def trigger_emergency_stop() -> dict[str, Any]:
     with _PROC_LOCK:
         for ev in _JOB_CANCEL_EVENTS.values():
             ev.set()
+        for pev in _JOB_PAUSE_EVENTS.values():
+            pev.clear()
         for proc in list(_ACTIVE_PROCS):
             try:
                 proc.kill()

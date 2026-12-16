@@ -30,6 +30,9 @@ export default function CommandCenterDrawer({
   onDeleteMemory,
   onCancelJob,
   onRetryJob,
+  onPausePlan,
+  onResumePlan,
+  onCancelPlan,
   onLaptopCommand,
   isBusy,
   apiBase = "",
@@ -127,20 +130,23 @@ export default function CommandCenterDrawer({
                 <div className="si-section-divider" style={{ marginTop: 0 }}>EXECUTION PLANS ({plans.length})</div>
                 <div className="si-item-list">
                   {plans.map((p) => {
-                    const steps = Array.isArray(p.steps) ? p.steps : [];
+                    const planObj = p.plan || p;
+                    const pid = p.plan_id || planObj.plan_id || p.id;
+                    const pstatus = p.status || planObj.status || "queued";
+                    const steps = Array.isArray(planObj.steps) ? planObj.steps : [];
                     return (
-                      <div key={p.id} className={`si-job-card si-plan-card status-${p.status || "queued"}`}>
+                      <div key={pid} className={`si-job-card si-plan-card status-${pstatus}`}>
                         <div className="si-routine-top">
-                          <span className={`si-job-badge status-${p.status || "queued"}`}>
-                            {(p.status || "queued").toUpperCase()}
+                          <span className={`si-job-badge status-${pstatus}`}>
+                            {pstatus.toUpperCase()}
                           </span>
                           <span className="si-task-meta">
-                            {p.route_tier ? `${String(p.route_tier).toUpperCase()} · ` : ""}
-                            {p.privacy_level ? `${String(p.privacy_level).toUpperCase()} · ` : ""}
+                            {(p.intent || planObj.intent) ? `${String(p.intent || planObj.intent).toUpperCase()} · ` : ""}
+                            {planObj.privacy_level ? `${String(planObj.privacy_level).toUpperCase()} · ` : ""}
                             {steps.length} step{steps.length === 1 ? "" : "s"}
                           </span>
                         </div>
-                        <div className="si-task-title" style={{ marginTop: "4px" }}>{p.goal}</div>
+                        <div className="si-task-title" style={{ marginTop: "4px" }}>{p.goal || planObj.goal}</div>
                         {p.routing_explanation && (
                           <div className="si-task-meta" style={{ marginTop: "3px" }}>{p.routing_explanation}</div>
                         )}
@@ -153,9 +159,10 @@ export default function CommandCenterDrawer({
                                 </span>
                                 <div className="si-plan-step-text">
                                   <div>{st.description}</div>
-                                  {st.verification_result?.summary && (
+                                  {(st.verification_result?.evidence || st.verification_result?.summary) && (
                                     <div className="si-step-verify">
-                                      {st.verification_result.verified ? "✓ Verified:" : "⚠ Check:"} {st.verification_result.summary}
+                                      {st.verification_result.verified ? "✓ Verified:" : "⚠ Check:"}{" "}
+                                      {st.verification_result.evidence || st.verification_result.summary}
                                     </div>
                                   )}
                                   {st.error && <div className="si-job-error">{st.error}</div>}
@@ -164,9 +171,19 @@ export default function CommandCenterDrawer({
                             ))}
                           </div>
                         )}
-                        {(p.status === "running" || p.status === "queued" || p.status === "paused") && p.job_id && (
+                        {(pstatus === "running" || pstatus === "queued" || pstatus === "paused" || pstatus === "planned") && (
                           <div className="si-job-actions">
-                            <button type="button" className="si-mini-btn" onClick={() => onCancelJob?.(p.job_id)}>
+                            {(pstatus === "running" || pstatus === "queued") && (
+                              <button type="button" className="si-mini-btn" onClick={() => onPausePlan?.(pid)}>
+                                ⏸ PAUSE
+                              </button>
+                            )}
+                            {pstatus === "paused" && (
+                              <button type="button" className="si-mini-btn active" onClick={() => onResumePlan?.(pid)}>
+                                ▶ RESUME
+                              </button>
+                            )}
+                            <button type="button" className="si-mini-btn" onClick={() => onCancelPlan?.(pid)}>
                               ■ CANCEL PLAN
                             </button>
                           </div>

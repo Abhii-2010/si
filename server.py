@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from si_core import agent, brain, cache, connectivity, laptop_control, memory, privacy, proactive, providers, router, safety, storage, stt, telemetry, tools, voice
+from si_core import agent, brain, cache, connectivity, laptop_control, memory, planner, privacy, proactive, providers, router, safety, storage, stt, telemetry, tools, voice
 
 BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
@@ -555,10 +555,46 @@ async def get_plans(limit: int = 20) -> dict[str, Any]:
 
 @app.get("/api/plans/{job_id}")
 async def get_job_plan(job_id: str) -> dict[str, Any]:
-    rec = storage.get_plan_by_job(job_id)
+    rec = storage.get_plan_by_job(job_id) or storage.get_plan_by_id(job_id)
     if not rec:
         raise HTTPException(status_code=404, detail="Plan not found")
     return rec
+
+
+@app.post("/api/plans/{plan_id}/pause")
+async def pause_plan(plan_id: str) -> dict[str, Any]:
+    rec = storage.get_plan_by_id(plan_id) or storage.get_plan_by_job(plan_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    plan = planner.Plan.from_dict(rec)
+    if plan.job_id:
+        safety.pause_job(plan.job_id)
+    snap = plan.mark_paused()
+    return {"status": "paused", "plan": snap, "plans": storage.list_plans(limit=20)}
+
+
+@app.post("/api/plans/{plan_id}/resume")
+async def resume_plan(plan_id: str) -> dict[str, Any]:
+    rec = storage.get_plan_by_id(plan_id) or storage.get_plan_by_job(plan_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    plan = planner.Plan.from_dict(rec)
+    if plan.job_id:
+        safety.resume_job(plan.job_id)
+    snap = plan.mark_resumed()
+    return {"status": "running", "plan": snap, "plans": storage.list_plans(limit=20)}
+
+
+@app.post("/api/plans/{plan_id}/cancel")
+async def cancel_plan(plan_id: str) -> dict[str, Any]:
+    rec = storage.get_plan_by_id(plan_id) or storage.get_plan_by_job(plan_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    plan = planner.Plan.from_dict(rec)
+    if plan.job_id:
+        safety.cancel_job(plan.job_id)
+    snap = plan.mark_cancelled()
+    return {"status": "cancelled", "plan": snap, "plans": storage.list_plans(limit=20)}
 
 
 @app.post("/api/jobs")

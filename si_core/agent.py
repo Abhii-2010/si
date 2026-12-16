@@ -746,6 +746,13 @@ def _run_provider_loop(
     for round_idx in range(max_rounds):
         if safety.is_aborted(job_id):
             raise RuntimeError("ABORTED_BY_USER")
+        if safety.is_paused(job_id):
+            if plan is not None:
+                plan.mark_paused()
+            if safety.wait_while_paused(job_id):
+                raise RuntimeError("ABORTED_BY_USER")
+            if plan is not None:
+                plan.mark_resumed()
 
         stream_iter = (
             prov.generate_stream(model=model_name, system_instruction=sys_prompt, contents=working, tools=selected_tools, max_tokens=max_tokens)

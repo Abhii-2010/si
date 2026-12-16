@@ -726,7 +726,7 @@ export default function App() {
             setLiveTools([]);
             setStreamingText("");
             if (ev.plan) {
-              setPlans((prev) => [ev.plan, ...prev.filter((p) => p.id !== ev.plan.id)].slice(0, 15));
+              setPlans((prev) => [ev.plan, ...prev.filter((p) => (p.plan_id || p.id) !== (ev.plan.plan_id || ev.plan.id))].slice(0, 15));
             }
             fetch(`${API_BASE}/api/intelligence/telemetry?limit=40`).then((r) => (r.ok ? r.json() : null)).then((t) => t && setIntelTelemetry(t));
             setConversation((prev) => [
@@ -1419,9 +1419,9 @@ export default function App() {
                                       {argLine && <code className="exec-step-args">{argLine}</code>}
                                     </div>
                                     <div className="exec-step-summary">{a.summary}</div>
-                                    {a.verification?.summary && (
+                                    {a.verification?.evidence && (
                                       <div className={`si-verify-pill ${a.verification.verified ? "ok" : "warn"}`}>
-                                        {a.verification.verified ? "✓ Verified:" : "⚠ Check:"} {a.verification.summary}
+                                        {a.verification.verified ? "✓ Verified:" : "⚠ Check:"} {a.verification.evidence}
                                       </div>
                                     )}
                                   </div>
@@ -1486,9 +1486,9 @@ export default function App() {
                                 {argLine && <code className="exec-step-args">{argLine}</code>}
                               </div>
                               {lt.summary && <div className="exec-step-summary">{lt.summary}</div>}
-                              {lt.verification?.summary && (
+                              {lt.verification?.evidence && (
                                 <div className={`si-verify-pill ${lt.verification.verified ? "ok" : "warn"}`}>
-                                  {lt.verification.verified ? "✓ Verified:" : "⚠ Check:"} {lt.verification.summary}
+                                  {lt.verification.verified ? "✓ Verified:" : "⚠ Check:"} {lt.verification.evidence}
                                 </div>
                               )}
                             </div>
@@ -1758,6 +1758,18 @@ export default function App() {
         onRetryJob={async (id) => {
           const r = await fetch(`${API_BASE}/api/jobs/${id}/retry`, { method: "POST" });
           if (r.ok) setJobs((await r.json()).jobs || []);
+        }}
+        onPausePlan={async (pid) => {
+          const r = await fetch(`${API_BASE}/api/plans/${pid}/pause`, { method: "POST" });
+          if (r.ok) setPlans((await r.json()).plans || []);
+        }}
+        onResumePlan={async (pid) => {
+          const r = await fetch(`${API_BASE}/api/plans/${pid}/resume`, { method: "POST" });
+          if (r.ok) setPlans((await r.json()).plans || []);
+        }}
+        onCancelPlan={async (pid) => {
+          const r = await fetch(`${API_BASE}/api/plans/${pid}/cancel`, { method: "POST" });
+          if (r.ok) setPlans((await r.json()).plans || []);
         }}
         onRunRoutine={async (routine) => {
           setShowCommandCenter(false);

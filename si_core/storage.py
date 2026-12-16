@@ -1094,6 +1094,23 @@ def save_plan_checkpoint(
     return plan_dict
 
 
+def get_plan_by_id(plan_id: str) -> dict[str, Any] | None:
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM task_plans WHERE plan_id = ? LIMIT 1",
+                (plan_id,),
+            ).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["plan"] = json.loads(d.pop("plan_json", "{}"))
+    except json.JSONDecodeError:
+        d["plan"] = {}
+    return d
+
+
 def get_plan_by_job(job_id: str) -> dict[str, Any] | None:
     with _DB_LOCK:
         with _connect() as conn:
@@ -1109,6 +1126,24 @@ def get_plan_by_job(job_id: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         d["plan"] = {}
     return d
+
+
+def list_interrupted_plans(limit: int = 10) -> list[dict[str, Any]]:
+    with _DB_LOCK:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM task_plans WHERE status IN ('interrupted', 'paused') ORDER BY updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["plan"] = json.loads(d.pop("plan_json", "{}"))
+        except json.JSONDecodeError:
+            d["plan"] = {}
+        out.append(d)
+    return out
 
 
 def list_plans(limit: int = 25) -> list[dict[str, Any]]:
