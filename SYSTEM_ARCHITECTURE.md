@@ -1,6 +1,6 @@
-# SI — System Architecture Assessment (Phase 0 Audit)
+# SI — System Architecture Assessment
 
-**Repository:** `abhii-2010/si` (Branch: `phase-1/security-and-intelligence`, Phase 1 commits `4f1fd81`, `cf3d4b3`, `76b64ec`)  
+**Repository:** `abhii-2010/si` (Branch: `phase-2/autonomous-windows-intelligence`, built atop Phase 1 commit `1a95674`)  
 **Runtime Environment Verified:** Windows 11 (`16` CPU cores, `15.82 GB` RAM, `NVIDIA GeForce RTX 2050 4 GB VRAM`, Python `3.12`, Vite `8.3.5` + React `19.3.1`).
 
 ---
@@ -82,24 +82,26 @@ Every chat/voice command currently traverses the following verified code path:
 
 | Layer | File | Observed Responsibility & Key Symbols |
 |---|---|---|
-| Entry / Launcher | `server.py` | FastAPI REST + SSE host, `local_security_middleware` (`X-SI-Token` + CORS/CSRF), `/api/plans`, `/api/intelligence/telemetry`, `reconcile_interrupted_jobs()` |
+| Entry / Launcher | `server.py` | FastAPI REST + SSE host, `local_security_middleware` (`X-SI-Token` + CORS/CSRF), `/api/plans/{pause,resume,cancel}`, `/api/intelligence/telemetry`, `/api/resources`, `reconcile_interrupted_jobs()`, bounded worker submission |
 | CLI & Scripts | `main.py`, `start_si.bat`, `start_si.ps1` | Standalone CLI quick-test; fixed `pushd`/`popd` frontend build flow in `start_si.bat` |
-| Orchestrator & Planner | `si_core/agent.py`, `si_core/planner.py`, `si_core/verifier.py` | Fast-path matcher, typed `Plan`/`PlanStep` checkpoints, `verify_tool_outcome` postcondition checks, streaming tool loop |
-| Routing & Privacy | `si_core/router.py`, `si_core/privacy.py` | `classify_route`, `classify_task_intent`, `build_execution_plan`, secret/PII classifier blocking cloud routing for `local_only` / strict `sensitive` |
-| Providers & Telemetry | `si_core/providers.py`, `si_core/telemetry.py` | `GeminiProvider`, `OpenAICompatibleProvider`, real `ttft_ms`/`latency_ms`/usage tokens (`None` when absent), cost estimator |
+| Orchestrator & Planner | `si_core/agent.py`, `si_core/planner.py`, `si_core/verifier.py` | Fast-path matcher, `AutonomousPlanExecutor` dependency scheduler, pause/resume/cancel & `recover_and_resume_plan`, transient-only retry, `verify_tool_outcome` postcondition checks (incl. `uia_action`), streaming tool loop |
+| Resource Governance | `si_core/resources.py` | Bounded pools (`CHAT_POOL=4`, `BACKGROUND_POOL=3`, `TOOL_POOL=4`), provider concurrency semaphores (`Ollama=1`, `Gemini=3`, `Compat=2`), RAM/RTX 2050 4GB VRAM capacity checks |
+| Routing & Privacy | `si_core/router.py`, `si_core/privacy.py` | `classify_route`, `classify_task_intent`, `build_execution_plan` (RAM/VRAM-aware local selection), secret/PII classifier blocking cloud routing for `local_only` / strict `sensitive` |
+| Providers & Telemetry | `si_core/providers.py`, `si_core/telemetry.py` | `GeminiProvider`, `OpenAICompatibleProvider`, semaphore-governed streaming, real `ttft_ms`/`latency_ms`/usage tokens (`None` when absent), cost estimator |
 | Connectivity | `si_core/connectivity.py` | TCP internet check, Ollama `/api/tags` & `/api/ps`, Gemini probe, `nvidia-smi` GPU telemetry |
-| Safety | `si_core/safety.py` | Mandatory irreversible/destructive/external approval gates (`require_approval`), extended `is_protected_path`, Emergency STOP |
+| Windows Control & Vision | `si_core/windows_uia.py`, `si_core/vision.py` | Native `comtypes` `UIAutomationCore.dll` tree inspection/semantic selectors/state-diff verification (`REDACTED_PASSWORD`), Windows WinRT offline OCR + bounding-box grounding + pixel-diff verification + screenshot cloud privacy guard |
+| Safety | `si_core/safety.py` | Mandatory irreversible/destructive/external/`install_app_winget` approval gates, pause/resume/cancel events, extended `is_protected_path`, Emergency STOP |
 | Persistence | `si_core/storage.py` | SQLite WAL store (`messages`, `tasks`, `notes`, `routines`, `activity_log`, `memories`, `jobs`, `approvals`, `preferences`, `brain_skills`, `brain_lessons`, `provider_telemetry`, `task_plans`) |
 | Adaptive Brain & Cache | `si_core/brain.py`, `si_core/memory.py`, `si_core/cache.py`, `si_core/skills_kb.py`, `si_core/proactive.py` | Episode distillation, curriculum playbooks, Jaccard-deduped memories, LRU/TTL response cache (skipped for sensitive/local_only) |
 | Language & Voice | `si_core/language.py`, `si_core/stt.py`, `si_core/voice.py` | Hinglish/Hindi/English detection, Whisper.cpp `base` STT, 7 Edge Neural + softened Piper ONNX presets |
-| Tools | `si_core/tools.py`, `tools_desktop.py`, `tools_files_dev.py`, `tools_web.py`, `laptop_control.py` | `47` declared tool functions + Playwright SSRF guard (`_is_public_url` + route interception) + untrusted web framing |
-| Frontend SPA & Auth | `frontend/src/App.jsx`, `utils/apiClient.js`, `AgentMeshCanvas.jsx`, `CommandCenterDrawer.jsx`, `ProviderSettingsModal.jsx` | Telemetry Mesh UI + transparent DOM `<meta>` / `/api/auth/session` `X-SI-Token` injection |
-| Tests | `tests/test_security_and_hotfixes.py`, `tests/test_telemetry_and_privacy.py`, `tests/test_planner_failover_and_verifier.py` | `13` automated `unittest` + `TestClient` regression & acceptance tests |
+| Tools | `si_core/tools.py`, `tools_desktop.py`, `tools_files_dev.py`, `tools_web.py`, `laptop_control.py` | `51` declared tool functions (`uia_inspect`, `uia_action`, `ocr_screen_read`, `verify_screen_change` added) + Playwright SSRF guard + untrusted web framing |
+| Frontend SPA & Auth | `frontend/src/App.jsx`, `utils/apiClient.js`, `AgentMeshCanvas.jsx`, `CommandCenterDrawer.jsx`, `ProviderSettingsModal.jsx` | Telemetry Mesh UI + privacy policy selector, routing reasons, live verification pills, active plan controls (pause/resume/cancel), model telemetry panel, and transparent `X-SI-Token` injection |
+| Tests | `tests/` (`6` test modules) | `26` automated `unittest` + `TestClient` tests across security, telemetry/privacy, UIA, WinRT OCR/vision, autonomous planner, and resource governance |
 
 ---
 
 ## 4. Remaining Architectural Items (Scheduled Next Phases)
 
-1. **Regex Intent Limits (`router.classify_task_intent`)**: Still relies on pattern heuristics before structured LLM planning; Phase 2+ will integrate calibrated classifier/confidence thresholds and `supervisor.py` role routing.
-2. **Offline OCR & UIA Selectors**: `capture_screen` still depends on Gemini Cloud when offline (`tesseract` absent); UI Automation selectors and WinRT OCR remain targeted for the Windows Control / Vision phase.
-3. **Knowledge Graph & Observability UI**: Structured `kg_entities`/`kg_edges`, Skills Compiler promotion gate (`draft` → `approved`), and Hub telemetry/plan panels remain planned for subsequent phases.
+1. **Regex Intent Limits (`router.classify_task_intent`)**: Still uses regex heuristics before structured planning; Phase 3+ will add multi-agent supervisor delegation (`supervisor.py`) and 4-layer Knowledge Graph retrieval.
+2. **Untrusted Document/PDF Envelope (`fs_read`)**: Web scraping/browser output is wrapped in `[UNTRUSTED_WEB_CONTENT]`, while extracted PDF text in `fs_read` remains raw text until Phase 3/7 hardening.
+3. **Package Preflight Verification (`install_app_winget`)**: Explicitly gated behind user approval even when `full_approval=True` until hash/winget publisher preflight verification is implemented.

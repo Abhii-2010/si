@@ -10,13 +10,17 @@ This roadmap governs incremental engineering execution while keeping existing wo
 ## Phase 1 — Security-First Core Intelligence, Telemetry, Planner & Verification *(Completed)*
 - **Completed (`phase-1/security-and-intelligence`):** Fixed `router.classify_route` / `retry_count`, repaired `start_si.bat`, SQLite WAL + startup crash reconciliation, localhost API auth (`X-SI-Token`) + strict CORS/CSRF, mandatory irreversible approval gates, Playwright SSRF guard + untrusted web framing, `telemetry.py`, `privacy.py` data-classification routing, `planner.py` typed `Plan`/`PlanStep` checkpoints, `verifier.py` post-action verification, and `13` automated tests in `tests/`.
 
-## Phase 2 — Real Windows Computer Control & Verification
-- **Objectives:** Verify `launch_app` window spawn (`pygetwindow`/PID poll), add Windows UI Automation (`uiautomation`/`pywinauto` optional clean adapter or PowerShell UIA helper) for selector-based UI actions alongside coordinate fallback, reliable `winget` pre-flight/verification, and file verification checks.
-- **Files:** `si_core/tools_desktop.py`, `si_core/laptop_control.py`, `si_core/tools_files_dev.py`.
+## Phase 2 — Real Windows Computer Control, Offline Vision, Autonomous Planner & Governance *(Completed)*
+- **Completed (`phase-2/autonomous-windows-intelligence`):**
+  - Added frontend visibility in `ProviderSettingsModal.jsx`, `CommandCenterDrawer.jsx`, and `App.jsx` (`privacy_policy` selector, routing explanations, tool verification evidence, active `Plan`/`PlanStep` cards with Pause/Resume/Cancel, and model telemetry dashboard).
+  - Implemented `si_core/windows_uia.py` (`comtypes` + `UIAutomationCore.dll`) for accessibility-tree inspection, semantic selector lookup, pattern-first interaction, password redaction, and before/after state verification (`uia_inspect`, `uia_action`).
+  - Implemented `si_core/vision.py` (`Windows.Media.Ocr` + Pillow/NumPy) for offline text extraction, coordinate grounding, pixel-diff / unexpected-change checks (`ocr_screen_read`, `verify_screen_change`), and `capture_screen` cloud privacy gating.
+  - Upgraded `si_core/planner.py` (`AutonomousPlanExecutor`, `recover_and_resume_plan`), `si_core/safety.py` (pause/resume/cancel events + mandatory `install_app_winget` confirmation), and `server.py` `/api/plans/{id}/{pause,resume,cancel}`.
+  - Implemented `si_core/resources.py` bounded worker pools, provider semaphores (`Ollama=1`, `Gemini=3`, `Compat=2`), and RAM/4GB-VRAM capacity scheduling (`/api/resources`).
 
-## Phase 3 — Autonomous Agent Execution Engine & Recovery
-- **Objectives:** Persistent Plan/State Manager, startup recovery of interrupted jobs, checkpointed sequential + safe-parallel step runner, verification assertions after mutations, bounded retry/recovery engine, cancellation propagation.
-- **Files:** `si_core/agent.py`, `si_core/storage.py`, `server.py`.
+## Phase 3 — Multi-Agent Supervisor, Layered Memory & Package Preflight *(Next)*
+- **Objectives:** Scoped supervisor delegation, unified 4-layer memory API (`working`, `episodic`, `semantic`, `procedural`), lightweight knowledge graph (`kg_entities`/`kg_edges`), untrusted PDF framing in `fs_read`, and `install_app_winget` package verification preflight.
+- **Files:** `si_core/supervisor.py` (new), `si_core/memory.py`, `si_core/tools_files_dev.py`, `si_core/tools_desktop.py`.
 
 ## Phase 4 — Layered Memory Architecture (Working, Episodic, Semantic, Procedural)
 - **Objectives:** Explicit 4-layer memory API (`working`, `episodic`, `semantic`, `procedural`), relevance + recency + confidence decay, TTL expiration for transient working/episodic entries, privacy tags (`local_only`), user inspection/deletion parity.

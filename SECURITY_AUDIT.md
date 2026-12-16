@@ -15,9 +15,15 @@ All critical/high Phase 0 findings have been resolved and covered by automated `
 - **SEC-05 [RESOLVED]:** Added `si_core/privacy.py` classifying `public`/`normal`/`sensitive`/`local_only`, blocking cloud routing for secrets/PII, and skipping response cache for `sensitive`/`local_only`.
 - **SEC-06 & REL-01 [RESOLVED]:** Fixed `server.py` `router.classify_route` crash, fixed `start_si.bat` `pushd frontend`, expanded `is_protected_path` (`.git/config`, `.gnupg`, `.aws`, browser profiles, `.pem`/`.key`/`.pfx`/`.p12`, `si_memory.db`), enabled SQLite `WAL` mode, and added `reconcile_interrupted_jobs()` at startup.
 
+### Phase 2 Security & Reliability Additions (`phase-2/autonomous-windows-intelligence`)
+- **UIA Password Protection (`si_core/windows_uia.py`):** Elements with `CurrentIsPassword=True` are redacted (`[REDACTED_PASSWORD]`) during tree inspection, and automated `uia_action` text/value injection into password controls is refused (`blocked_password_field`).
+- **Screenshot Cloud Privacy Guard (`si_core/vision.py`, `si_core/tools_desktop.py`):** `capture_screen` runs offline WinRT OCR first and checks window titles (`.env`, password managers, banking, incognito) + `privacy.classify_prompt_privacy` before sending any screenshot bytes to Gemini Vision. `local_only` and strict `sensitive` captures never leave the PC.
+- **Software Install Gate Hardening (`si_core/safety.py`):** Moved `install_app_winget` above `if full_trust:` so software installations always require explicit user confirmation even when `full_approval=True` (until publisher/checksum preflight verification is implemented), and fixed `is_full_approval_enabled()` fallback default to `"false"`.
+- **Resource & Concurrency Bounds (`si_core/resources.py`):** Replaced unbounded worker thread creation in `server.py` and `agent.py` with fixed-size `ThreadPoolExecutor` pools (`CHAT_POOL`, `BACKGROUND_POOL`, `TOOL_POOL`) and `BoundedSemaphore` limits (`Ollama=1`, `Gemini=3`, `Compat=2`) with RAM/RTX 2050 4GB VRAM capacity monitoring.
+
 ### Remaining Security & Resource Items
-- Implement RAM/VRAM concurrency semaphore when local Whisper.cpp + Ollama run concurrently on 4 GB VRAM.
 - Frame extracted PDF contents in `fs_read` cleanly alongside web untrusted envelopes.
+- Implement `install_app_winget` package metadata/hash preflight before considering autonomous installs.
 
 ---
 

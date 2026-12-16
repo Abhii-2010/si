@@ -2,6 +2,28 @@
 
 All notable changes, verified baselines, and team checkpoints are recorded here. Do not record unverified features.
 
+## [Phase 2] — Branch `phase-2/autonomous-windows-intelligence`
+
+### Frontend Intelligence Visibility (`b057dcd`)
+- `frontend/src/components/ProviderSettingsModal.jsx`, `CommandCenterDrawer.jsx`, `App.jsx`, `App.css`: Added `privacy_policy` selector (`strict`/`balanced`/`local_only`), routing explanation notes & privacy badges on responses, post-action tool verification pills, active/recent `Plan`/`PlanStep` viewer with Pause/Resume/Cancel controls, and `/api/intelligence/telemetry` metrics in System tab; fixed default `fullApproval` state to `false`.
+
+### Windows UI Automation & Install Gate Hardening (`727ac12`)
+- `si_core/windows_uia.py`, `si_core/tools_desktop.py`, `si_core/tools.py`, `si_core/agent.py`, `si_core/verifier.py`: Implemented native `comtypes` `UIAutomationCore.dll` inspection (`uia_inspect`), semantic selector lookup, pattern-first execution (`uia_action`) with bounded retries & before/after UI state verification, and password field redaction/blocking.
+- `si_core/safety.py`: Enforced explicit confirmation on `install_app_winget` even when `full_approval=True` and corrected `is_full_approval_enabled()` fallback default to `"false"`.
+- `tests/test_windows_uia.py`: Added 3 automated UIA & safety gate tests.
+
+### Offline WinRT OCR & Privacy-Guarded Visual Intelligence (`78852ca`)
+- `si_core/vision.py`, `si_core/tools_desktop.py`, `si_core/tools.py`, `si_core/agent.py`: Built offline Windows `Windows.Media.Ocr` extraction (`ocr_screen_read`), text bounding-box grounding, Pillow/NumPy screenshot diff & unexpected UI change checks (`verify_screen_change`), and `check_screenshot_cloud_permission` guarding Gemini Vision against sensitive windows/secrets/`local_only` policy.
+- `tests/test_vision_and_ocr.py`: Added 4 real-WinRT OCR, diff, and screenshot privacy tests.
+
+### Autonomous Dependency-Aware Plan Engine & Pause/Resume/Recovery (`564293b`)
+- `si_core/planner.py`, `si_core/safety.py`, `si_core/storage.py`, `si_core/agent.py`, `server.py`, `frontend/src/`: Implemented `AutonomousPlanExecutor`, DAG cycle validation, persisted checkpoint transitions, cooperative pause/resume/cancel (`POST /api/plans/{plan_id}/{pause,resume,cancel}`), transient-only step retries, per-step `safety.assess_tool_call` gates, downstream skip propagation on postcondition failure, and `recover_and_resume_plan` checkpoint recovery.
+- `tests/test_autonomous_planner.py`: Added 3 DAG, approval-gate, pause/resume/cancel, and interrupted-recovery tests.
+
+### Bounded Resource & Concurrency Governance (`62e6a8a`)
+- `si_core/resources.py`, `si_core/providers.py`, `si_core/agent.py`, `si_core/router.py`, `server.py`: Replaced unbounded threads with `CHAT_POOL`/`BACKGROUND_POOL`/`TOOL_POOL`, wrapped streaming LLM providers in `BoundedSemaphore` slots (`Ollama=1`, `Gemini=3`, `Compat=2`), added `/api/resources`, and wired RAM/4GB-VRAM capacity checks into local routing.
+- `tests/test_resource_governance.py`: Added 3 semaphore, 4GB VRAM pressure, and bounded pool tests (`26/26` tests passing).
+
 ## [Phase 1] — Branch `phase-1/security-and-intelligence`
 
 ### Security & Critical Hotfixes (`4f1fd81`)
