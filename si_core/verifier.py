@@ -181,6 +181,21 @@ def _verify_browser_automate(args: dict[str, Any], result: dict[str, Any]) -> di
     }
 
 
+def _verify_uia_action(args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    if not result.get("ok"):
+        return {"verified": False, "checks": ["uia_action_failed"], "evidence": result.get("error", "UIA action failed")}
+    method = str(result.get("method") or "uia")
+    changed = bool(result.get("state_changed"))
+    changes = list(result.get("changes") or [])
+    el_name = str((result.get("element") or {}).get("name") or args.get("name") or args.get("automation_id") or "")
+    checks = [f"method:{method}", *changes]
+    return {
+        "verified": changed,
+        "checks": checks,
+        "evidence": f"UIA {result.get('action', '')} on '{el_name[:40]}' via {method} ({', '.join(changes) if changes else 'no state diff detected'})",
+    }
+
+
 def verify_tool_outcome(tool_name: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """Verify real-world postconditions after consequential tool execution."""
     if not isinstance(result, dict):
@@ -202,6 +217,8 @@ def verify_tool_outcome(tool_name: str, args: dict[str, Any], result: dict[str, 
         return _verify_switch_model(args, result)
     if tool_name == "browser_automate":
         return _verify_browser_automate(args, result)
+    if tool_name == "uia_action":
+        return _verify_uia_action(args, result)
 
     ok = result.get("ok", True) is not False
     if tool_name == "run_terminal_command":

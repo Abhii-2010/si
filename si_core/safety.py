@@ -71,6 +71,7 @@ _PC_CONTROL_TOOLS = {
     "window_control",
     "launch_app",
     "close_app",
+    "uia_action",
     "run_terminal_command",
     "fs_write",
     "fs_mkdir",
@@ -95,7 +96,7 @@ def set_pc_control_armed(armed: bool) -> bool:
 
 def is_full_approval_enabled() -> bool:
     prefs = storage.get_preferences()
-    return prefs.get("full_approval", "true").lower() == "true"
+    return prefs.get("full_approval", "false").lower() == "true"
 
 
 def set_full_approval(enabled: bool) -> bool:
@@ -218,6 +219,9 @@ def assess_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
             return ("require_approval", f"Destructive or system-modifying command requires confirmation: `{cmd}`")
         return ("allow", "")
 
+    if tool_name == "install_app_winget":
+        return ("require_approval", f"Confirm installing package '{args.get('package_id_or_name', '')}' via winget.")
+
     # Non-destructive routine controls may proceed when full_approval is active
     full_trust = is_full_approval_enabled()
     if full_trust:
@@ -225,9 +229,6 @@ def assess_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
 
     if tool_name == "close_app":
         return ("require_approval", f"Confirm closing application '{args.get('process_name', '')}' (unsaved work could be lost).")
-
-    if tool_name == "install_app_winget":
-        return ("require_approval", f"Confirm installing package '{args.get('package_id_or_name', '')}' via winget.")
 
     if tool_name == "organize_folder" and not bool(args.get("dry_run", True)):
         return ("require_approval", f"Confirm moving and organizing files inside '{args.get('folder_path', '')}'.")

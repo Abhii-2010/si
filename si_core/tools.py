@@ -253,6 +253,8 @@ ALL_TOOLS = [
     tools_desktop.keyboard_action,
     tools_desktop.scroll_screen,
     tools_desktop.window_control,
+    tools_desktop.uia_inspect,
+    tools_desktop.uia_action,
     tools_desktop.clipboard_tool,
     tools_desktop.list_installed_apps,
     tools_desktop.launch_app,

@@ -14,6 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from si_core import windows_uia
+
 _START_APPS_CACHE: dict[str, Any] = {"ts": 0.0, "apps": []}
 
 
@@ -465,3 +467,73 @@ def list_running_processes(sort_by: str = "memory", limit: int = 12) -> dict[str
     key = "cpu_percent" if sort_by.lower() == "cpu" else "memory_mb"
     procs.sort(key=lambda item: item[key], reverse=True)
     return {"ok": True, "sort_by": sort_by, "processes": procs[: max(1, min(int(limit), 30))]}
+
+
+def uia_inspect(
+    window_title: str = "",
+    name: str = "",
+    automation_id: str = "",
+    control_type: str = "",
+    max_depth: int = 3,
+    max_elements: int = 50,
+) -> dict[str, Any]:
+    """Inspect Windows UI Automation accessibility tree or find semantic UI controls cleanly.
+
+    Args:
+        window_title: Optional substring of window title (uses active foreground window if omitted).
+        name: Optional UI control name filter to perform semantic element lookup.
+        automation_id: Optional UI AutomationId filter.
+        control_type: Optional control type filter (e.g. 'Button', 'Edit', 'MenuItem').
+        max_depth: Traversal depth (1..5).
+        max_elements: Maximum elements returned when walking full tree.
+    """
+    if any([name.strip(), automation_id.strip(), control_type.strip()]):
+        return windows_uia.find_ui_element(
+            window_title=window_title,
+            name=name,
+            automation_id=automation_id,
+            control_type=control_type,
+            max_depth=max(2, min(int(max_depth), 5)),
+        )
+    return windows_uia.inspect_ui_tree(
+        window_title=window_title,
+        max_depth=max_depth,
+        max_elements=max_elements,
+    )
+
+
+def uia_action(
+    action: str,
+    window_title: str = "",
+    name: str = "",
+    automation_id: str = "",
+    control_type: str = "",
+    text: str = "",
+    press_enter: bool = False,
+    scroll_amount: int = -300,
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    """Operate a Windows desktop control semantically via Windows UI Automation (preferring selectors over fixed coordinates).
+
+    Args:
+        action: 'click', 'type', 'set_value', 'toggle', 'focus', 'scroll', or 'read'.
+        window_title: Target window title substring (defaults to foreground window).
+        name: Control label/name substring or exact match.
+        automation_id: UIA AutomationId selector.
+        control_type: Control type (e.g. 'Button', 'Edit', 'CheckBox').
+        text: Text for 'type'/'set_value'.
+        press_enter: Press Enter after setting text.
+        scroll_amount: Scroll delta when action='scroll'.
+        max_retries: Bounded retry count (0..3) on transient COM failures.
+    """
+    return windows_uia.uia_action(
+        action=action,
+        window_title=window_title,
+        name=name,
+        automation_id=automation_id,
+        control_type=control_type,
+        text=text,
+        press_enter=press_enter,
+        scroll_amount=scroll_amount,
+        max_retries=max_retries,
+    )

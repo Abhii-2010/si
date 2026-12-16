@@ -22,7 +22,7 @@ _TOOL_GROUP_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
     ),
     (
         re.compile(r"\b(screen|screenshot|click|mouse|type|key|hotkey|scroll|window|minimize|maximize|focus|clipboard|open|launch|close|install|process|app|vscode|chrome|edge|notepad|calc|kholo|khol|chalao|band)\b", re.I),
-        ["capture_screen", "mouse_action", "keyboard_action", "scroll_screen", "window_control", "clipboard_tool", "launch_app", "close_app", "install_app_winget", "list_running_processes", "list_installed_apps", "laptop_control"],
+        ["capture_screen", "mouse_action", "keyboard_action", "scroll_screen", "window_control", "uia_inspect", "uia_action", "clipboard_tool", "launch_app", "close_app", "install_app_winget", "list_running_processes", "list_installed_apps", "laptop_control"],
     ),
     (
         re.compile(r"\b(file|folder|dir|pdf|read|write|create|edit|delete|move|copy|rename|organize|downloads|desktop|documents|report|website|html|css|js|python|java|c\+\+|cpp|node|npm|build|test|run|execute|install|winget|pip|compile|g\+\+|gcc|javac|command|terminal|powershell|cmd|git|github|docker|container|fix|debug|project|dhundo|dhoondo|likho|banao|saaf|hatao|padho)\b", re.I),
