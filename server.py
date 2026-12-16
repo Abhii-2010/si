@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import queue
+import secrets
 import threading
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,7 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from si_core import agent, brain, cache, connectivity, laptop_control, memory, proactive, providers, router, safety, storage, stt, tools, voice
@@ -68,16 +70,73 @@ def _get_api_key(body: dict[str, Any] | None = None) -> str:
 
 load_env_file()
 storage.init_db()
+storage.reconcile_interrupted_jobs()
 threading.Thread(target=brain.consolidate_and_train, daemon=True).start()
 
+_ALLOWED_ORIGINS = {
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+}
+_LOCAL_API_TOKEN = os.getenv("SI_API_TOKEN", "").strip() or secrets.token_urlsafe(32)
+
+
+def get_local_api_token() -> str:
+    return _LOCAL_API_TOKEN
+
+
 app = FastAPI(title="SI Autonomous Personal Computer Agent", version="3.0.0")
+
+
+def _origin_is_allowed(request: Request) -> bool:
+    origin = (request.headers.get("origin") or "").strip()
+    if origin and origin not in _ALLOWED_ORIGINS:
+        return False
+    sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch == "cross-site":
+        return False
+    return True
+
+
+@app.middleware("http")
+async def local_security_middleware(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/") or request.method == "OPTIONS":
+        return await call_next(request)
+
+    if not _origin_is_allowed(request):
+        return JSONResponse({"error": "Forbidden cross-origin request"}, status_code=403)
+
+    public_get_paths = {"/api/status", "/api/auth/session"}
+    if request.method == "GET" and (
+        path in public_get_paths
+        or path.startswith("/api/outputs/")
+        or path.startswith("/api/screenshots/")
+    ):
+        return await call_next(request)
+
+    provided = (request.headers.get("x-si-token") or "").strip()
+    if not provided or not hmac.compare_digest(provided, _LOCAL_API_TOKEN):
+        return JSONResponse({"error": "Unauthorized: missing or invalid X-SI-Token"}, status_code=401)
+
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=sorted(_ALLOWED_ORIGINS),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-SI-Token"],
 )
+
+
+@app.get("/api/auth/session")
+async def get_auth_session(request: Request) -> JSONResponse:
+    if not _origin_is_allowed(request):
+        raise HTTPException(status_code=403, detail="Cross-site token access denied")
+    return JSONResponse({"token": _LOCAL_API_TOKEN}, headers={"Cache-Control": "no-store"})
 
 
 def _snapshot_state() -> dict[str, Any]:
@@ -460,7 +519,7 @@ def _launch_background_job(prompt: str, preferred_model: str, session_id: str, r
     route = router.classify_route(prompt, preferred_model)
     job = storage.create_job(title=prompt[:80], prompt=prompt, route_tier=route["tier"])
     if retry_count:
-        storage.update_job(job["id"], retry_count=retry_count)
+        job = storage.update_job(job["id"], retry_count=retry_count) or job
 
     def runner() -> None:
         agent.process_command(
@@ -778,16 +837,24 @@ if FRONTEND_DIST.exists():
             pass
         index_file = FRONTEND_DIST / "index.html"
         if index_file.exists():
-            return FileResponse(str(index_file))
+            html = index_file.read_text(encoding="utf-8")
+            meta_tag = f'<meta name="si-api-token" content="{_LOCAL_API_TOKEN}" />'
+            if "</head>" in html:
+                html = html.replace("</head>", f"  {meta_tag}\n</head>", 1)
+            else:
+                html = meta_tag + html
+            return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
         return JSONResponse({"error": "Frontend build missing"}, status_code=404)
 
 
 def run_server() -> None:
     load_env_file()
     storage.init_db()
+    storage.reconcile_interrupted_jobs()
+    host = os.getenv("SI_BIND_HOST", "127.0.0.1").strip() or "127.0.0.1"
     port = int(os.getenv("PORT", "8000") or 8000)
     print(f"SI Next-Gen Operator Server online at http://localhost:{port} ({len(tools.ALL_TOOLS)} tools armed)")
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
+    uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

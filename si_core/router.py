@@ -201,6 +201,22 @@ def build_execution_plan(
     return {"intent": intent, "mode": mode, "targets": targets}
 
 
+def classify_route(
+    prompt: str,
+    preferred_model: str = "auto",
+    conn_status: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Classify prompt route tier and execution plan (backward-compatible helper)."""
+    plan = build_execution_plan(prompt=prompt, preferred_model=preferred_model, conn_status=conn_status)
+    return {
+        "tier": plan["intent"],
+        "intent": plan["intent"],
+        "mode": plan["mode"],
+        "targets": plan["targets"],
+        "plan": plan,
+    }
+
+
 def list_all_selectable_models(conn_status: dict[str, Any] | None = None) -> list[str]:
     conn = conn_status or connectivity.get_connectivity_status()
     base = [

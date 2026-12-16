@@ -65,6 +65,11 @@ def _connect() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+    except sqlite3.DatabaseError:
+        pass
+    try:
         yield conn
     finally:
         conn.close()
@@ -200,7 +205,7 @@ def init_db() -> None:
                     )
             defaults = {
                 "pc_control_armed": "true",
-                "full_approval": "true",
+                "full_approval": "false",
                 "operation_mode": "automatic",
                 "preferred_provider": "auto",
                 "ollama_base_url": "http://127.0.0.1:11434/v1",
@@ -697,6 +702,19 @@ def list_jobs(limit: int = 30) -> list[dict[str, Any]]:
                 (limit,),
             ).fetchall()
     return [_deserialize_job(r) for r in rows]
+
+
+def reconcile_interrupted_jobs() -> int:
+    """Mark leftover queued/running jobs as interrupted after an unexpected server restart."""
+    with _DB_LOCK:
+        with _connect() as conn:
+            cur = conn.execute(
+                "UPDATE jobs SET status = 'interrupted', error_text = 'Interrupted by server restart', finished_at = ? "
+                "WHERE status IN ('queued', 'running')",
+                (_now_iso(),),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
 
 
 # ---------------------------------------------------------------------------

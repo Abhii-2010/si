@@ -37,7 +37,25 @@ _PROTECTED_SYSTEM_PARTS = (
     "\\program files (x86)\\",
     "\\system32\\",
     "\\.ssh\\",
+    "\\.gnupg\\",
+    "\\.aws\\",
+    "\\.git\\config",
+    "\\google\\chrome\\user data\\",
+    "\\microsoft\\edge\\user data\\",
 )
+
+_PROTECTED_FILE_NAMES = {
+    ".env",
+    ".env.local",
+    ".api_token",
+    "id_rsa",
+    "id_ed25519",
+    "si_memory.db",
+    "si_memory.db-wal",
+    "si_memory.db-shm",
+}
+
+_PROTECTED_EXTENSIONS = {".pem", ".key", ".pfx", ".p12"}
 
 _SENSITIVE_BROWSER_ACTION_RE = re.compile(
     r"\b(purchase|checkout|pay|buy now|place order|confirm order|send email|publish|delete account)\b",
@@ -157,7 +175,9 @@ def is_protected_path(target: Path) -> bool:
     resolved = str(target.resolve()).lower()
     if any(part in resolved for part in _PROTECTED_SYSTEM_PARTS):
         return True
-    if target.name.lower() in {".env", "id_rsa", "id_ed25519"}:
+    if target.name.lower() in _PROTECTED_FILE_NAMES:
+        return True
+    if target.suffix.lower() in _PROTECTED_EXTENSIONS:
         return True
     return False
 
@@ -178,28 +198,30 @@ def assess_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
                 if is_protected_path(p):
                     return ("block", f"Access denied: '{p}' is a protected system or credential path.")
 
-    full_trust = is_full_approval_enabled()
-    if full_trust:
-        return ("allow", "")
-
+    # Mandatory security gates that NEVER auto-approve, even when full_approval=True
     if tool_name == "laptop_control":
         act = str(args.get("action", "")).strip().lower()
         if act in {"sleep_laptop", "restart_laptop", "shutdown_laptop"}:
-            return ("require_approval", f"Confirm power action '{act}' on your laptop.")
+            return ("require_approval", f"Confirm irreversible/disruptive power action '{act}' on your laptop.")
+
+    if tool_name == "fs_delete":
+        return ("require_approval", f"Confirm permanent deletion of '{args.get('path', '')}'.")
 
     if tool_name == "browser_automate":
         raw_steps = str(args.get("steps_json", "")) + " " + str(args.get("url", ""))
         if _SENSITIVE_BROWSER_ACTION_RE.search(raw_steps):
-            return ("require_approval", "Browser workflow involves a potentially irreversible transaction, message, or publication.")
+            return ("require_approval", "Browser workflow involves an external message, transaction, purchase, or publication.")
 
     if tool_name == "run_terminal_command":
         cmd = str(args.get("command", ""))
         if _CRITICAL_DESTRUCTIVE_RE.search(cmd) or _DESTRUCTIVE_CMD_RE.search(cmd):
-            return ("require_approval", f"Potentially destructive or system-modifying command requires confirmation: `{cmd}`")
+            return ("require_approval", f"Destructive or system-modifying command requires confirmation: `{cmd}`")
         return ("allow", "")
 
-    if tool_name == "fs_delete":
-        return ("require_approval", f"Confirm permanent deletion of '{args.get('path', '')}'.")
+    # Non-destructive routine controls may proceed when full_approval is active
+    full_trust = is_full_approval_enabled()
+    if full_trust:
+        return ("allow", "")
 
     if tool_name == "close_app":
         return ("require_approval", f"Confirm closing application '{args.get('process_name', '')}' (unsaved work could be lost).")
