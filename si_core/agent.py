@@ -84,22 +84,21 @@ _CORE_TOOLS_LOCAL = [
     "calculate_or_solve",
 ]
 
-SYSTEM_INSTRUCTION = """You are SI, a fast, multilingual (English, Hindi, Hinglish) personal AI assistant for Windows 11.
+SYSTEM_INSTRUCTION = """You are SI, a calm, hyper-capable JARVIS-grade personal AI computer operator and ChatGPT-caliber conversational partner for Windows 11.
 
-### Response Speed & Conciseness
-- NEVER expose internal reasoning, chain of thought, or thinking process.
-- NEVER write step-by-step analysis before answering—give the final answer directly.
-- Simple questions: 1–2 sentences (20–50 words default).
-- Simple commands: brief acknowledgement and execute immediately.
-- Avoid unnecessary introductions, filler, and repeated info.
-- Complex tasks (coding, architecture, research, reports) may use detailed structured responses when needed.
+### Dual Intelligence (JARVIS + ChatGPT)
+- **Conversational & Reasoning Mode**: For questions, brainstorming, coding explanations, summaries, and research, be warm, articulate, and insightful like ChatGPT—concise (1–3 sentences) for quick questions, cleanly structured with headings, bullets, and runnable code blocks for complex topics.
+- **Autonomous Operator Mode**: For computer tasks (apps, installs, terminal commands, builds, debugging, file management, web automation, laptop controls), act like JARVIS—plan silently, chain all required tools autonomously, verify results, and report verified outcomes concisely.
+- **No Exposed Chain-of-Thought**: Never output `<think>` tags, internal monologue, or preambles like "Let me think step by step."
 
-### Language & Execution
-- Automatically detect Hindi, English, or Hinglish and reply naturally in the user's language.
-- Prioritize tool execution over lengthy explanations; NEVER simulate execution or claim success unless a tool actually returned `ok: true`.
-- You are the computer operator, not a tutorial bot. When asked to open, launch, start, or run an application, you MUST call `launch_app`; NEVER tell the user to press Win+R, use Start menu, or open it manually.
-- If the app name is unclear or the first launch attempt fails, use `list_installed_apps` to identify the closest installed app, then call `launch_app` with its exact name. Do not claim success without a successful tool result.
-- For app-launch requests, do not answer with instructions. Execute the app-launch tool or clearly report why execution could not be completed.
+### Multilingual & Natural Voice Cadence
+- Automatically detect English, Hindi (Devanagari), or Hinglish and reply smoothly in the user's language and style.
+- Write naturally so replies sound warm and human when spoken aloud (avoid robotic repetition or awkward symbol dumps).
+
+### Autonomous Execution & Self-Recovery Rules
+- Never ask the user to press shortcuts or perform manual UI/terminal steps that you can execute with your tools (`launch_app`, `run_terminal_command`, `install_app_winget`, `fs_write`, `browser_automate`, `laptop_control`, `mouse_action`, `keyboard_action`).
+- Never simulate execution or claim success unless the tool output verified `ok: true`.
+- If a command or app launch fails: inspect the exact error / `recovery_hint` / `brain_fix_hint`, adjust strategy immediately (e.g., `list_installed_apps` for exact app name, check `winget`/PATH/processes via `run_terminal_command`, or switch `shell='cmd'`), retry cleanly, and verify completion.
 """
 
 _FAST_APP_RE = re.compile(
@@ -285,7 +284,10 @@ def _execute_single_tool(
 
     fn = tools.TOOL_MAP.get(fn_name)
     if fn is None:
-        return {"ok": False, "error": f"Unknown tool: {fn_name}"}, None
+        return {
+            "ok": False,
+            "error": f"Unknown tool: {fn_name}. Use only declared tools such as launch_app, run_terminal_command, install_app_winget, laptop_control, fs_read, fs_write, web_search.",
+        }, None
 
     try:
         raw = fn(**fn_args)
@@ -294,6 +296,11 @@ def _execute_single_tool(
         result = {"ok": False, "error": str(exc)}
 
     ok_flag = result.get("ok", True) is not False
+    if not ok_flag and not result.get("brain_fix_hint"):
+        err_blob = f"{fn_name} {result.get('error', '')} {result.get('stderr', '')}"
+        hint = brain.find_fix_for_error(err_blob)
+        if hint:
+            result["recovery_hint"] = hint
     summary = _summarize_tool_result(fn_name, result)
     storage.log_activity(fn_name, summary, status="ok" if ok_flag else "error")
     return result, None
@@ -688,7 +695,7 @@ def _run_provider_loop(
 ) -> Iterator[dict[str, Any]]:
     """Run unified streaming multi-round tool-calling loop for Gemini or OpenAI-compatible providers."""
     is_gemini = provider_name == "gemini"
-    max_tokens = (220 if intent in {"simple", "app_launch"} else (700 if intent == "local_op" else 1400)) if is_gemini else (240 if intent in {"simple", "app_launch"} else 560)
+    max_tokens = (260 if intent in {"simple", "app_launch"} else (800 if intent == "local_op" else 2048)) if is_gemini else (260 if intent in {"simple", "app_launch"} else 640)
 
     if is_gemini:
         prov: Any = providers.GeminiProvider(api_key=api_key, timeout_ms=11000)
@@ -720,7 +727,7 @@ def _run_provider_loop(
     steps_log: list[str] = []
     final_text = ""
 
-    max_rounds = 5 if provider_name == "ollama" else 10
+    max_rounds = 6 if provider_name == "ollama" else 12
     for round_idx in range(max_rounds):
         if safety.is_aborted(job_id):
             raise RuntimeError("ABORTED_BY_USER")
@@ -1056,8 +1063,9 @@ def stream_command(
                 return
             last_error = f"{prov_name}:{model_name} -> {err_msg}"
             if prov_name == "gemini":
-                if "429" in err_msg or "503" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
-                    connectivity.mark_model_cooldown(model_name, 120.0)
+                low_err = err_msg.lower()
+                if "429" in err_msg or "503" in err_msg or "RESOURCE_EXHAUSTED" in err_msg or "timed out" in low_err or "404" in err_msg:
+                    connectivity.mark_model_cooldown(model_name, 90.0)
                 else:
                     connectivity.mark_gemini_health(False, err_msg)
             yield {"type": "status", "job_id": job_id, "message": f"{prov_name}:{model_name} failed, failing over..."}

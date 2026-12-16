@@ -104,7 +104,7 @@ def refresh_network_fast(max_age_sec: float = 3.0) -> dict[str, Any]:
             _LAST_CHECK["gemini_available"] = False
             _LAST_CHECK["gemini_status"] = "offline"
             _LAST_CHECK["gemini_error"] = "No internet connectivity"
-        elif has_key and _LAST_CHECK.get("gemini_status") in {"offline", "no_key", "unchecked"}:
+        elif has_key and _LAST_CHECK.get("gemini_status") in {"offline", "no_key", "unchecked", "degraded"}:
             _LAST_CHECK["gemini_available"] = True
             _LAST_CHECK["gemini_status"] = "ready"
             _LAST_CHECK["gemini_error"] = ""

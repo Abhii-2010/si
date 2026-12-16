@@ -201,10 +201,76 @@ def retrieve_brain_context(prompt: str, intent: str = "") -> str:
     return "\n".join(lines)
 
 
+_MASTER_CURRICULUM: list[tuple[str, str, str, list[str], str]] = [
+    ("coding::vscode install setup", "Install VS Code and verify launch", "install_app_winget(package_id_or_name='Microsoft.VisualStudioCode') -> run_terminal_command('code --version') -> launch_app('vscode')", ["install_app_winget", "run_terminal_command", "launch_app"], "all"),
+    ("coding::cpp c++ compiler mingw g++", "Install and run C++ compiler dependencies", "run_terminal_command('winget install -e --id MSYS2.MSYS2 --accept-package-agreements --accept-source-agreements') -> run_terminal_command('C:\\\\msys64\\\\usr\\\\bin\\\\bash.exe -lc \"pacman -S --noconfirm mingw-w64-ucrt-x86_64-gcc\"') -> run_terminal_command('g++ --version')", ["run_terminal_command"], "all"),
+    ("coding::cpp compile run debug", "Compile and execute a C++ program", "fs_read(path) -> run_terminal_command('g++ main.cpp -o main.exe && .\\\\main.exe') -> inspect stderr on error & fix via fs_write", ["fs_read", "run_terminal_command", "fs_write"], "all"),
+    ("coding::python run script venv", "Run or debug Python scripts in workspace", "run_terminal_command('python script.py') -> on ImportError install via run_terminal_command('pip install <pkg>') and re-run", ["run_terminal_command", "fs_read", "fs_write"], "all"),
+    ("coding::node npm vite frontend build", "Build or verify Node.js / React Vite project", "run_terminal_command('npm install && npm run build', cwd='frontend') -> inspect compiler/bundling errors & patch source", ["run_terminal_command", "fs_read", "fs_write"], "all"),
+    ("coding::java compile run javac", "Compile and execute Java files", "fs_read(path) -> run_terminal_command('javac File.java && java File')", ["fs_read", "run_terminal_command"], "all"),
+    ("coding::git status commit repo push", "Inspect Git repo status and commits cleanly", "git_tool(action='status') -> git_tool(action='diff') -> run_terminal_command('git status -s')", ["git_tool", "run_terminal_command"], "all"),
+    ("coding::docker container logs ps", "Diagnose Docker containers and logs", "docker_tool(action='ps') -> docker_tool(action='logs', target='<container>')", ["docker_tool"], "all"),
+    ("local_op::downloads desktop cleanup organize", "Organize messy Downloads or Desktop folders", "organize_folder(folder_path='Downloads', dry_run=False) -> report moved file count", ["organize_folder"], "all"),
+    ("local_op::pdf find search report", "Find PDFs across folders and generate PDF report", "fs_search(root_dir='~', extension='.pdf') -> fs_read(path) -> generate_pdf_report(filename, title, body_markdown)", ["fs_search", "fs_read", "generate_pdf_report"], "all"),
+    ("local_op::winget install app software", "Install Windows apps silently without prompts", "install_app_winget(package_id_or_name) -> if locked/timeout check list_running_processes & run_terminal_command('winget install -e --id <id> --silent --accept-package-agreements --accept-source-agreements')", ["install_app_winget", "list_running_processes", "run_terminal_command"], "all"),
+    ("app_launch::open close app window", "Open or locate installed Windows applications", "launch_app(app_name_or_path) -> if ambiguous run list_installed_apps(filter_text) then launch_app(exact_name)", ["launch_app", "list_installed_apps"], "all"),
+    ("local_op::laptop hardware volume brightness", "Control laptop volume, brightness, mute, or dark mode", "laptop_control(action, value) -> confirm exact percentage or state returned", ["laptop_control"], "all"),
+    ("local_op::laptop focus night coding mode", "Switch laptop into Focus, Night, Coding, Clean, or Morning mode", "run_laptop_mode(mode_name) -> apply multi-setting optimization cleanly", ["run_laptop_mode"], "all"),
+    ("local_op::system cpu ram performance processes", "Check PC health, CPU, RAM, GPU, and heavy apps", "get_system_telemetry() -> list_running_processes() -> offer cleanup or close_app if congested", ["get_system_telemetry", "list_running_processes"], "all"),
+    ("vision::screen screenshot inspect ui click", "See what is on screen and interact with desktop UI", "capture_screen(question) -> window_control / mouse_action / keyboard_action / scroll_screen", ["capture_screen", "window_control", "mouse_action", "keyboard_action"], "all"),
+    ("reasoning::web search research summarize", "Research topic online and synthesize verified summary", "web_search(query) -> fetch_webpage(url) on top sources -> cite verified facts only", ["web_search", "fetch_webpage"], "all"),
+    ("local_op::browser chrome form website automate", "Open URLs or automate multi-step Chrome workflows", "open_web_url(url) or browser_automate(url, steps_json)", ["open_web_url", "browser_automate"], "all"),
+    ("local_op::morning briefing daily schedule", "Morning startup check: tasks, system health, weather", "generate_daily_briefing() -> get_system_telemetry() -> get_weather()", ["generate_daily_briefing", "get_system_telemetry", "get_weather"], "morning"),
+    ("local_op::night wind down eye care mode", "Nighttime comfort: dim brightness, Windows dark mode, focus", "run_laptop_mode('night') -> laptop_control('set_brightness', '25')", ["run_laptop_mode", "laptop_control"], "night"),
+    ("local_op::memory preference workflow recall", "Remember and recall user preferences, stacks, and folders", "remember_fact(content, category, importance) -> recall_memories(query)", ["remember_fact", "recall_memories"], "all"),
+    ("local_op::model switch fast gemini ollama", "Switch active AI model cleanly on request", "switch_model(model_name) -> verify active_provider and model", ["switch_model"], "all"),
+    ("local_op::train brain learn improve skill", "Self-train adaptive brain from jobs and error lessons", "train_brain() or teach_si(task_pattern, solution_recipe)", ["train_brain", "teach_si"], "all"),
+]
+
+_MASTER_ERROR_LESSONS: list[tuple[str, str, str]] = [
+    ("powershell valid statement separator &&", "using '&&' directly inside PowerShell 5.1", "Run with shell='cmd' or chain commands via ';' in PowerShell (auto-handled by run_terminal_command)."),
+    ("unknown tool windows_tool approve action", "calling undeclared tool name like windows_tool:approve_action", "Invoke only declared tools in TOOL_MAP; Full Approval already executes actions without approval tools."),
+    ("winget installer locked timeout msys2", "winget install failing due to running installer lock", "Inspect processes via list_running_processes(), terminate hung setup via Stop-Process, then install cleanly with --accept-package-agreements --accept-source-agreements."),
+    ("g++ command not found term recognized", "compiling C++ when MinGW/MSYS2 is not in PATH", "Search common paths (C:\\\\msys64\\\\ucrt64\\\\bin, C:\\\\msys64\\\\mingw64\\\\bin) or install MSYS2 MinGW GCC cleanly."),
+    ("launch_app not found app_name", "guessing vague display name in launch_app", "Call list_installed_apps(filter_text) to find the exact Start Menu name or exe path, then call launch_app()."),
+    ("file path not found filenotfounderror", "passing unexpanded alias or wrong folder", "Use 'workspace', 'Desktop', 'Downloads', 'Documents', '~' or search first via fs_search(root_dir, query)."),
+    ("deadline 9s minimum 10s invalid argument", "setting Gemini HttpOptions timeout under 10000ms", "Keep Gemini timeout >= 11000ms for compliant cloud requests."),
+    ("ollama model auto not found", "passing literal 'auto' to Ollama API", "Resolve via router._pick_best_local_model() so Ollama receives a concrete installed model such as 'si-operator:latest' or 'qwen3:4b'."),
+]
+
+
+def train_jarvis_curriculum() -> dict[str, int]:
+    """Seed & reinforce core JARVIS multi-domain playbooks and verified error fixes."""
+    existing_keys = {s["pattern_key"] for s in storage.list_brain_skills(limit=200)}
+    skills_seeded = 0
+    for p_key, example, recipe, tools_used, bucket in _MASTER_CURRICULUM:
+        if p_key not in existing_keys:
+            storage.upsert_brain_skill(
+                pattern_key=p_key,
+                task_example=example,
+                solution_recipe=recipe,
+                tools_used=tools_used,
+                time_bucket=bucket,
+                succeeded=True,
+            )
+            skills_seeded += 1
+
+    existing_sigs = {l["error_sig"] for l in storage.list_brain_lessons(limit=100)}
+    lessons_seeded = 0
+    for sig, failed_act, fix in _MASTER_ERROR_LESSONS:
+        if sig not in existing_sigs:
+            storage.upsert_brain_lesson(error_sig=sig, failed_action=failed_act, fix_recipe=fix)
+            lessons_seeded += 1
+
+    return {"skills_seeded": skills_seeded, "lessons_seeded": lessons_seeded}
+
+
 def consolidate_and_train() -> dict[str, Any]:
-    """Mine historical jobs & activity logs to train/strengthen skills and prune weak duplicates."""
-    jobs = storage.list_jobs(limit=80)
+    """Mine historical jobs & activity logs, apply master JARVIS curriculum, and recompute confidence."""
+    curr = train_jarvis_curriculum()
+    jobs = storage.list_jobs(limit=120)
     mined = 0
+    existing_keys = {s["pattern_key"] for s in storage.list_brain_skills(limit=200)}
     for j in jobs:
         if j.get("status") != "completed":
             continue
@@ -213,7 +279,6 @@ def consolidate_and_train() -> dict[str, Any]:
             continue
         p_key = _pattern_key(j.get("prompt", ""), j.get("route_tier", ""))
         steps_hint = " -> ".join(f"{t}(...)" for t in tools_list[:4])
-        # Determine historical time bucket from created_at if valid
         bucket = "all"
         created = str(j.get("created_at") or "")
         if "T" in created:
@@ -222,8 +287,7 @@ def consolidate_and_train() -> dict[str, Any]:
                 bucket = "morning" if 5 <= hr <= 11 else "afternoon" if 12 <= hr <= 16 else "evening" if 17 <= hr <= 21 else "night"
             except Exception:
                 bucket = "all"
-        existing = [s for s in storage.list_brain_skills(limit=80) if s["pattern_key"] == p_key]
-        if not existing:
+        if p_key not in existing_keys:
             storage.upsert_brain_skill(
                 pattern_key=p_key,
                 task_example=j.get("prompt") or j.get("title") or p_key,
@@ -232,23 +296,12 @@ def consolidate_and_train() -> dict[str, Any]:
                 time_bucket=bucket,
                 succeeded=True,
             )
+            existing_keys.add(p_key)
             mined += 1
 
-    # Seed foundational error-avoidance lessons if DB has none yet
-    if not storage.list_brain_lessons(limit=1):
-        storage.upsert_brain_lesson(
-            error_sig="powershell valid statement separator",
-            failed_action="powershell command using '&&'",
-            fix_recipe="Use ';' or split commands, or pass shell='cmd' in run_terminal_command",
-        )
-        storage.upsert_brain_lesson(
-            error_sig="unknown tool launch_app install winget",
-            failed_action="calling non-existent tool name",
-            fix_recipe="Use launch_app, install_app_winget, or run_terminal_command from declared tools only",
-        )
-
     stats = storage.get_brain_stats()
-    stats["newly_mined"] = mined
+    stats["newly_mined"] = mined + curr["skills_seeded"]
+    stats["lessons_seeded"] = curr["lessons_seeded"]
     stats["time_bucket"] = get_time_bucket()
     return {"ok": True, **stats}
 

@@ -99,9 +99,11 @@ export default function App() {
   const [whisperReady, setWhisperReady] = useState(false);
   const [piperReady, setPiperReady] = useState({ english: false, hindi: false });
   const [voicePresets, setVoicePresets] = useState([
-    { id: "ava", label: "Ava / Swara / Neerja — Warm & Soft Female" },
-    { id: "emma", label: "Emma — Gentle & Natural" },
-    { id: "andrew", label: "Andrew / Madhur — Calm Male" },
+    { id: "ava", label: "Ava Velvet — Warm & Soft Multilingual (Default)" },
+    { id: "velvet", label: "Emma Soft — Late-Night Soothing Whisper" },
+    { id: "aria", label: "Aria Natural — Gentle Human Studio" },
+    { id: "jarvis", label: "JARVIS Calm — Smooth British Operator" },
+    { id: "andrew", label: "Brian / Madhur — Calm Human Male" },
   ]);
 
   const [pcControlArmed, setPcControlArmed] = useState(true);

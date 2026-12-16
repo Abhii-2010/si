@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import re
+import struct
 import threading
 import wave
 from collections import OrderedDict
@@ -21,11 +23,31 @@ PIPER_DIR = storage.DATA_DIR / "models" / "piper"
 VOICE_PRESETS: dict[str, dict[str, str]] = {
     "ava": {
         "id": "ava",
-        "voice": "en-US-AvaNeural",
+        "voice": "en-US-AvaMultilingualNeural",
         "hindi_voice": "hi-IN-SwaraNeural",
         "hinglish_voice": "en-IN-NeerjaNeural",
-        "label": "Ava / Swara / Neerja — Warm & Soft Female (Recommended)",
-        "pitch": "-2Hz",
+        "label": "Ava Velvet — Warm & Soft Multilingual (Default)",
+        "pitch": "-3Hz",
+        "piper_en": "en_US-amy-medium",
+        "piper_hi": "hi_IN-priyamvada-medium",
+    },
+    "velvet": {
+        "id": "velvet",
+        "voice": "en-US-EmmaMultilingualNeural",
+        "hindi_voice": "hi-IN-SwaraNeural",
+        "hinglish_voice": "en-IN-NeerjaNeural",
+        "label": "Emma Soft — Late-Night Soothing Whisper",
+        "pitch": "-4Hz",
+        "piper_en": "en_US-amy-medium",
+        "piper_hi": "hi_IN-priyamvada-medium",
+    },
+    "aria": {
+        "id": "aria",
+        "voice": "en-US-AriaNeural",
+        "hindi_voice": "hi-IN-SwaraNeural",
+        "hinglish_voice": "en-IN-NeerjaNeural",
+        "label": "Aria Natural — Gentle Human Studio",
+        "pitch": "-3Hz",
         "piper_en": "en_US-amy-medium",
         "piper_hi": "hi_IN-priyamvada-medium",
     },
@@ -34,18 +56,28 @@ VOICE_PRESETS: dict[str, dict[str, str]] = {
         "voice": "en-US-EmmaNeural",
         "hindi_voice": "hi-IN-SwaraNeural",
         "hinglish_voice": "en-IN-NeerjaNeural",
-        "label": "Emma — Gentle & Natural Female",
-        "pitch": "-2Hz",
+        "label": "Emma — Gentle & Clear Female",
+        "pitch": "-3Hz",
         "piper_en": "en_US-amy-medium",
         "piper_hi": "hi_IN-priyamvada-medium",
     },
-    "jenny": {
-        "id": "jenny",
-        "voice": "en-US-JennyNeural",
-        "hindi_voice": "hi-IN-SwaraNeural",
-        "hinglish_voice": "en-IN-NeerjaNeural",
-        "label": "Jenny — Friendly & Conversational",
-        "pitch": "-1Hz",
+    "jarvis": {
+        "id": "jarvis",
+        "voice": "en-GB-RyanNeural",
+        "hindi_voice": "hi-IN-MadhurNeural",
+        "hinglish_voice": "en-IN-PrabhatNeural",
+        "label": "JARVIS Calm — Smooth British Operator",
+        "pitch": "-4Hz",
+        "piper_en": "en_US-amy-medium",
+        "piper_hi": "hi_IN-priyamvada-medium",
+    },
+    "andrew": {
+        "id": "andrew",
+        "voice": "en-US-BrianMultilingualNeural",
+        "hindi_voice": "hi-IN-MadhurNeural",
+        "hinglish_voice": "en-IN-PrabhatNeural",
+        "label": "Brian / Madhur — Calm Human Male",
+        "pitch": "-3Hz",
         "piper_en": "en_US-amy-medium",
         "piper_hi": "hi_IN-priyamvada-medium",
     },
@@ -55,26 +87,6 @@ VOICE_PRESETS: dict[str, dict[str, str]] = {
         "hindi_voice": "hi-IN-SwaraNeural",
         "hinglish_voice": "en-IN-NeerjaNeural",
         "label": "Sonia — Soft British Female",
-        "pitch": "-2Hz",
-        "piper_en": "en_US-amy-medium",
-        "piper_hi": "hi_IN-priyamvada-medium",
-    },
-    "andrew": {
-        "id": "andrew",
-        "voice": "en-US-AndrewNeural",
-        "hindi_voice": "hi-IN-MadhurNeural",
-        "hinglish_voice": "en-IN-PrabhatNeural",
-        "label": "Andrew / Madhur — Calm Male",
-        "pitch": "-2Hz",
-        "piper_en": "en_US-amy-medium",
-        "piper_hi": "hi_IN-priyamvada-medium",
-    },
-    "ryan": {
-        "id": "ryan",
-        "voice": "en-GB-RyanNeural",
-        "hindi_voice": "hi-IN-MadhurNeural",
-        "hinglish_voice": "en-IN-PrabhatNeural",
-        "label": "Ryan — Warm British Male",
         "pitch": "-3Hz",
         "piper_en": "en_US-amy-medium",
         "piper_hi": "hi_IN-priyamvada-medium",
@@ -107,18 +119,34 @@ def _get_piper_voice(model_name: str) -> PiperVoice | None:
 
 
 def prepare_spoken_text(raw: str) -> str:
+    """Humanize markdown/code/technical replies into warm, breathable natural speech."""
     text = raw.strip()
     if not text:
         return ""
-    text = re.sub(r"```[\s\S]*?```", " Code screen par ready hai. " if language.detect_language(raw) != "english" else " I've placed the code on your screen. ", text)
+    lang = language.detect_language(raw)
+    text = re.sub(
+        r"```[\s\S]*?```",
+        " Code screen par ready hai. " if lang != "english" else " I've placed the code on your screen. ",
+        text,
+    )
+    # Condense file paths so TTS speaks the filename instead of spelling backslashes
+    text = re.sub(r"[A-Za-z]:\\(?:[^\\\s`'\"]+\\)+([^\\\s`'\"]+)", r"\1", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
     text = re.sub(r"https?://\S+", "the link on your screen", text)
     text = re.sub(r"^\s*#{1,4}\s*", "", text, flags=re.MULTILINE)
     text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.MULTILINE)
-    text = re.sub(r"[*_~>|]", "", text)
+    text = re.sub(r"[*_~>|✓✕⚡⚠🚀]", "", text)
     text = text.replace("°C", " degrees Celsius").replace("°F", " degrees Fahrenheit")
     text = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"\1 percent", text)
-    text = text.replace(" · ", ", ").replace(" — ", ", ").replace(" / ", " or ")
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*GB\b", r"\1 gigabytes", text)
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*MB\b", r"\1 megabytes", text)
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*KB\b", r"\1 kilobytes", text)
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*ms\b", r"\1 milliseconds", text)
+    text = re.sub(r"\be\.g\.", "for example,", text, flags=re.I)
+    text = re.sub(r"\bi\.e\.", "that is,", text, flags=re.I)
+    text = re.sub(r"\betc\.", "and so on", text, flags=re.I)
+    text = text.replace(" · ", ", ").replace(" — ", ", ").replace(" -> ", ", then ").replace(" / ", " or ")
+    text = re.sub(r":\s+", ", ", text)
     text = re.sub(r"\n{2,}", ". ", text)
     text = re.sub(r"\n+", ", ", text)
     text = re.sub(r"\s{2,}", " ", text).strip()
@@ -138,25 +166,51 @@ def _resolve_voice_language(text: str, voice_language_pref: str) -> str:
     return language.detect_language(text)
 
 
+def _apply_soft_envelope_wav(wav_bytes: bytes, fade_ms: float = 22.0) -> bytes:
+    """Apply subtle cosine fade-in/fade-out and gentle warmth gain to 16-bit PCM WAV."""
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as rf:
+            params = rf.getparams()
+            if params.sampwidth != 2:
+                return wav_bytes
+            frames = rf.readframes(params.nframes)
+        n_samples = len(frames) // 2
+        if n_samples < 64:
+            return wav_bytes
+        samples = list(struct.unpack(f"<{n_samples}h", frames))
+        fade_n = min(n_samples // 4, int((params.framerate * params.nchannels * fade_ms) / 1000.0))
+        for i in range(fade_n):
+            gain = 0.5 * (1.0 - math.cos(math.pi * (i + 1) / fade_n))
+            samples[i] = int(samples[i] * gain)
+            samples[-1 - i] = int(samples[-1 - i] * gain)
+        out = io.BytesIO()
+        with wave.open(out, "wb") as wf:
+            wf.setparams(params)
+            wf.writeframes(struct.pack(f"<{n_samples}h", *[max(-32767, min(32767, s)) for s in samples]))
+        return out.getvalue()
+    except Exception:
+        return wav_bytes
+
+
 def synthesize_piper_offline(text: str, voice_lang: str, speed: float = 0.94, preset_id: str = "ava") -> bytes:
-    """Synthesize offline WAV audio via Piper ONNX for Hindi, English, or Hinglish."""
+    """Synthesize smooth, softened offline WAV audio via Piper ONNX for Hindi, English, or Hinglish."""
     preset = VOICE_PRESETS.get(preset_id, VOICE_PRESETS["ava"])
     model_name = preset["piper_hi"] if voice_lang == "hindi" else preset["piper_en"]
     pvoice = _get_piper_voice(model_name)
     if pvoice is None:
         return b""
 
-    length_scale = max(0.75, min(1.35, 1.0 / max(0.75, min(1.25, float(speed)))))
+    length_scale = max(0.78, min(1.38, 1.04 / max(0.75, min(1.25, float(speed)))))
     syn_cfg = SynthesisConfig(
         length_scale=length_scale,
-        noise_scale=0.667,
-        noise_w_scale=0.8,
+        noise_scale=0.45,
+        noise_w_scale=0.65,
         normalize_audio=True,
     )
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         pvoice.synthesize_wav(text, wf, syn_config=syn_cfg)
-    return buf.getvalue()
+    return _apply_soft_envelope_wav(buf.getvalue())
 
 
 async def synthesize_speech(

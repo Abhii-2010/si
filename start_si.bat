@@ -10,7 +10,7 @@ if not exist ".venv\Scripts\python.exe" (
 
 if not exist "frontend\dist\index.html" (
     echo [SI] Building frontend UI...
-    pushd frontend
+    
     call npm install
     call npm run build
     popd
@@ -19,3 +19,4 @@ if not exist "frontend\dist\index.html" (
 echo [SI] Starting SI Jarvis Core on http://localhost:8000 ...
 start "" "http://localhost:8000"
 .\.venv\Scripts\python.exe server.py
+pushd frontend
