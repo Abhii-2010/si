@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 from google.genai import types
 
-from si_core import brain, cache, connectivity, language, memory, providers, router, safety, skills_kb, storage, telemetry, tools
+from si_core import brain, cache, connectivity, language, memory, planner, providers, router, safety, skills_kb, storage, telemetry, tools, verifier
 
 _TOOL_GROUP_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
     (
@@ -295,6 +295,13 @@ def _execute_single_tool(
     except Exception as exc:
         result = {"ok": False, "error": str(exc)}
 
+    if not result.get("pending_approval") and not result.get("blocked"):
+        verification = verifier.verify_tool_outcome(fn_name, fn_args, result)
+        result["verification"] = verification
+        if fn_name in {"fs_write", "fs_copy_or_move", "fs_mkdir", "fs_delete"} and result.get("ok") and not verification["verified"]:
+            result["ok"] = False
+            result["error"] = verification["evidence"]
+
     ok_flag = result.get("ok", True) is not False
     if not ok_flag and not result.get("brain_fix_hint"):
         err_blob = f"{fn_name} {result.get('error', '')} {result.get('stderr', '')}"
@@ -329,6 +336,8 @@ def execute_approved_tool(approval_id: str, approve: bool) -> dict[str, Any]:
     except Exception as exc:
         result_dict = {"ok": False, "error": str(exc)}
 
+    verification = verifier.verify_tool_outcome(app["tool_name"], app["args"], result_dict)
+    result_dict["verification"] = verification
     status = "executed" if result_dict.get("ok", True) is not False else "failed"
     updated = storage.update_approval(approval_id, status, result_dict)
     storage.log_activity(app["tool_name"], f"Approved & executed: {_summarize_tool_result(app['tool_name'], result_dict)}")
@@ -692,6 +701,7 @@ def _run_provider_loop(
     job_id: str,
     prefs: dict[str, str],
     intent: str = "simple",
+    plan: planner.Plan | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Run unified streaming multi-round tool-calling loop for Gemini or OpenAI-compatible providers."""
     is_gemini = provider_name == "gemini"
@@ -791,12 +801,27 @@ def _run_provider_loop(
             for idx, tc in enumerate(resp.tool_calls):
                 result, app_req = results_by_idx[idx]
                 ok_flag = result.get("ok", True) is not False
-                act_record = {"tool": tc["name"], "args": tc["args"], "summary": _summarize_tool_result(tc["name"], result), "ok": ok_flag}
+                act_record = {
+                    "tool": tc["name"],
+                    "args": tc["args"],
+                    "summary": _summarize_tool_result(tc["name"], result),
+                    "ok": ok_flag,
+                    "verification": result.get("verification"),
+                }
                 if result.get("screenshot_url"):
                     act_record["screenshot_url"] = result["screenshot_url"]
                 if result.get("download_url"):
                     act_record["download_url"] = result["download_url"]
                 actions_taken.append(act_record)
+                if plan is not None:
+                    plan.add_or_update_tool_step(
+                        step_id=f"s_r{round_idx + 1}_{idx}",
+                        tool_name=tc["name"],
+                        description=f"Run {tc['name']}: {act_record['summary']}",
+                        state="waiting_approval" if app_req else ("completed" if ok_flag else "failed"),
+                        verification_result=result.get("verification"),
+                        error="" if ok_flag else str(result.get("error", "")),
+                    )
                 yield {"type": "tool_result", "job_id": job_id, "action": act_record}
                 if app_req:
                     pending_approvals.append(app_req)
@@ -807,12 +832,27 @@ def _run_provider_loop(
             for idx, tc in enumerate(resp.tool_calls):
                 result, app_req = results_by_idx[idx]
                 ok_flag = result.get("ok", True) is not False
-                act_record = {"tool": tc["name"], "args": tc["args"], "summary": _summarize_tool_result(tc["name"], result), "ok": ok_flag}
+                act_record = {
+                    "tool": tc["name"],
+                    "args": tc["args"],
+                    "summary": _summarize_tool_result(tc["name"], result),
+                    "ok": ok_flag,
+                    "verification": result.get("verification"),
+                }
                 if result.get("screenshot_url"):
                     act_record["screenshot_url"] = result["screenshot_url"]
                 if result.get("download_url"):
                     act_record["download_url"] = result["download_url"]
                 actions_taken.append(act_record)
+                if plan is not None:
+                    plan.add_or_update_tool_step(
+                        step_id=f"s_r{round_idx + 1}_{idx}",
+                        tool_name=tc["name"],
+                        description=f"Run {tc['name']}: {act_record['summary']}",
+                        state="waiting_approval" if app_req else ("completed" if ok_flag else "failed"),
+                        verification_result=result.get("verification"),
+                        error="" if ok_flag else str(result.get("error", "")),
+                    )
                 yield {"type": "tool_result", "job_id": job_id, "action": act_record}
                 if app_req:
                     pending_approvals.append(app_req)
@@ -882,10 +922,19 @@ def stream_command(
         job = storage.create_job(title=clean_prompt[:80], prompt=clean_prompt, route_tier=intent)
         job_id = job["id"]
     storage.update_job(job_id, status="running", route_tier=intent)
+    plan_obj = planner.build_initial_plan(
+        prompt=clean_prompt,
+        intent=intent,
+        privacy_level=privacy_level,
+        job_id=job_id,
+        selected_tools=[],
+        fast_path=intent in {"simple", "app_launch"},
+    )
 
     yield {
         "type": "status",
         "job_id": job_id,
+        "plan_id": plan_obj.plan_id,
         "route_tier": intent,
         "privacy_level": privacy_level,
         "routing_explanation": routing_explanation,
@@ -925,6 +974,11 @@ def stream_command(
         storage.add_message("user", clean_prompt, session_id=session_id)
         storage.add_message("si", fast["response"], model="fast-path", actions=fast["actions"], session_id=session_id)
         dur = int((time.time() - t0) * 1000)
+        plan_obj.status = "completed"
+        if plan_obj.steps:
+            plan_obj.steps[-1].state = "completed"
+            plan_obj.steps[-1].verification_result = {"verified": True, "evidence": "fast-path"}
+        plan_dict = plan_obj.checkpoint(plan_obj.steps[-1].id if plan_obj.steps else "")
         storage.update_job(
             job_id,
             status="completed",
@@ -938,6 +992,7 @@ def stream_command(
             "type": "done",
             "status": "success",
             "job_id": job_id,
+            "plan": plan_dict,
             "detected_language": lang_info["detected"],
             "response_language": target_lang,
             "duration_ms": dur,
@@ -1019,6 +1074,8 @@ def stream_command(
         model_name = target["model"]
         attempt_t0 = time.perf_counter()
         if safety.is_aborted(job_id):
+            plan_obj.mark_cancelled()
+            storage.update_job(job_id, status="cancelled", error_text="Stopped by user")
             yield {"type": "error", "job_id": job_id, "error": "Operation stopped by user."}
             return
 
@@ -1039,6 +1096,7 @@ def stream_command(
                 job_id=job_id,
                 prefs=prefs,
                 intent=intent,
+                plan=plan_obj,
             ):
                 if ev.get("type") == "_loop_done":
                     loop_result = ev
@@ -1073,6 +1131,15 @@ def stream_command(
             dur = int((time.time() - t0) * 1000)
             job_status = "waiting_approval" if pending_approvals else "completed"
             model_tag = f"{prov_name}:{model_name}" if prov_name != "gemini" else model_name
+            plan_obj.status = job_status
+            synth_step = plan_obj.get_step("s_respond")
+            if synth_step is not None:
+                synth_step.state = "waiting_approval" if pending_approvals else "completed"
+                synth_step.verification_result = {
+                    "verified": bool(final_text),
+                    "evidence": f"actions={len(actions_taken)}, model={model_tag}",
+                }
+            plan_dict = plan_obj.checkpoint("s_respond")
 
             storage.update_job(
                 job_id,
@@ -1090,6 +1157,7 @@ def stream_command(
                 "type": "done",
                 "status": "success",
                 "job_id": job_id,
+                "plan": plan_dict,
                 "response": final_text,
                 "provider": prov_name,
                 "model": model_tag,
@@ -1124,6 +1192,7 @@ def stream_command(
             err_msg = str(exc)
             attempt_ms = int((time.perf_counter() - attempt_t0) * 1000)
             if "ABORTED_BY_USER" in err_msg:
+                plan_obj.mark_cancelled()
                 storage.update_job(job_id, status="cancelled", error_text="Stopped by user")
                 yield {"type": "error", "job_id": job_id, "error": "Execution halted by Emergency STOP."}
                 return

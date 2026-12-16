@@ -214,6 +214,18 @@ def init_db() -> None:
                     error_text TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS task_plans (
+                    plan_id TEXT PRIMARY KEY,
+                    job_id TEXT NOT NULL,
+                    goal TEXT NOT NULL,
+                    intent TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'planned',
+                    checkpoint_step_id TEXT DEFAULT '',
+                    plan_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             count = conn.execute("SELECT COUNT(*) FROM routines").fetchone()[0]
@@ -726,13 +738,18 @@ def list_jobs(limit: int = 30) -> list[dict[str, Any]]:
 
 
 def reconcile_interrupted_jobs() -> int:
-    """Mark leftover queued/running jobs as interrupted after an unexpected server restart."""
+    """Mark leftover queued/running jobs & task plans as interrupted after an unexpected server restart."""
     with _DB_LOCK:
         with _connect() as conn:
+            now = _now_iso()
             cur = conn.execute(
                 "UPDATE jobs SET status = 'interrupted', error_text = 'Interrupted by server restart', finished_at = ? "
                 "WHERE status IN ('queued', 'running')",
-                (_now_iso(),),
+                (now,),
+            )
+            conn.execute(
+                "UPDATE task_plans SET status = 'interrupted', updated_at = ? WHERE status IN ('planned', 'running')",
+                (now,),
             )
             conn.commit()
             return int(cur.rowcount or 0)
@@ -1039,5 +1056,74 @@ def list_provider_telemetry(limit: int = 50) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             d["tool_names"] = []
         d["success"] = bool(d.get("success", 1))
+        out.append(d)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Structured Plan Checkpoints
+# ---------------------------------------------------------------------------
+
+def save_plan_checkpoint(
+    *,
+    plan_id: str,
+    job_id: str,
+    goal: str,
+    intent: str,
+    status: str,
+    checkpoint_step_id: str,
+    plan_dict: dict[str, Any],
+) -> dict[str, Any]:
+    now = _now_iso()
+    raw_json = json.dumps(plan_dict, default=str)
+    with _DB_LOCK:
+        with _connect() as conn:
+            existing = conn.execute("SELECT plan_id FROM task_plans WHERE plan_id = ?", (plan_id,)).fetchone()
+            if existing:
+                conn.execute(
+                    "UPDATE task_plans SET status = ?, checkpoint_step_id = ?, plan_json = ?, updated_at = ? WHERE plan_id = ?",
+                    (status, checkpoint_step_id, raw_json, now, plan_id),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO task_plans (plan_id, job_id, goal, intent, status, checkpoint_step_id, plan_json, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (plan_id, job_id, goal[:240], intent, status, checkpoint_step_id, raw_json, now, now),
+                )
+            conn.commit()
+    return plan_dict
+
+
+def get_plan_by_job(job_id: str) -> dict[str, Any] | None:
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM task_plans WHERE job_id = ? ORDER BY updated_at DESC LIMIT 1",
+                (job_id,),
+            ).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["plan"] = json.loads(d.pop("plan_json", "{}"))
+    except json.JSONDecodeError:
+        d["plan"] = {}
+    return d
+
+
+def list_plans(limit: int = 25) -> list[dict[str, Any]]:
+    with _DB_LOCK:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM task_plans ORDER BY updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["plan"] = json.loads(d.pop("plan_json", "{}"))
+        except json.JSONDecodeError:
+            d["plan"] = {}
         out.append(d)
     return out

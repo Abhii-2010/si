@@ -548,6 +548,19 @@ async def get_jobs() -> dict[str, Any]:
     return {"jobs": storage.list_jobs(limit=30)}
 
 
+@app.get("/api/plans")
+async def get_plans(limit: int = 20) -> dict[str, Any]:
+    return {"plans": storage.list_plans(limit=limit)}
+
+
+@app.get("/api/plans/{job_id}")
+async def get_job_plan(job_id: str) -> dict[str, Any]:
+    rec = storage.get_plan_by_job(job_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    return rec
+
+
 @app.post("/api/jobs")
 async def create_bg_job(request: Request) -> dict[str, Any]:
     body = await request.json()
