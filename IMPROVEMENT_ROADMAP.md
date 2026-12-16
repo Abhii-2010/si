@@ -4,16 +4,11 @@ This roadmap governs incremental engineering execution while keeping existing wo
 
 ---
 
-## Phase 0 — Repository Audit & Baseline *(Current Phase)*
-- **Delivered:** Full codebase inspection, runtime/hardware baseline, `SYSTEM_ARCHITECTURE.md`, `CAPABILITY_MATRIX.md`, `SECURITY_AUDIT.md`, `IMPROVEMENT_ROADMAP.md`.
-- **Immediate P0 Hotfixes Entering Phase 1:**
-  - Fix broken `router.classify_route` crash in `server.py:460` (`POST /api/jobs`, `POST /api/jobs/{id}/retry`).
-  - Fix `start_si.bat` `pushd`/`popd` frontend build flow.
-  - Initialize `tests/` test harness (`unittest`/`pytest`) so every phase adds automated regression checks.
+## Phase 0 — Repository Audit & Baseline *(Completed)*
+- **Completed:** Full codebase inspection, runtime/hardware baseline, `SYSTEM_ARCHITECTURE.md`, `CAPABILITY_MATRIX.md`, `SECURITY_AUDIT.md`, `IMPROVEMENT_ROADMAP.md`, and `COGNITIVE_ARCHITECTURE_ADR.md`.
 
-## Phase 1 — Core Intelligence, Structured Planning & Model Router
-- **Objectives:** Modular intent & ambiguity classification, task decomposition (`Plan` -> steps), confidence estimation, privacy-aware cloud vs. local routing, token/latency tracking per model, OpenAI-compatible & Gemini/Ollama adapters.
-- **Files:** `si_core/router.py`, `si_core/providers.py`, `si_core/planner.py` (new), `si_core/agent.py`.
+## Phase 1 — Security-First Core Intelligence, Telemetry, Planner & Verification *(Completed)*
+- **Completed (`phase-1/security-and-intelligence`):** Fixed `router.classify_route` / `retry_count`, repaired `start_si.bat`, SQLite WAL + startup crash reconciliation, localhost API auth (`X-SI-Token`) + strict CORS/CSRF, mandatory irreversible approval gates, Playwright SSRF guard + untrusted web framing, `telemetry.py`, `privacy.py` data-classification routing, `planner.py` typed `Plan`/`PlanStep` checkpoints, `verifier.py` post-action verification, and `13` automated tests in `tests/`.
 
 ## Phase 2 — Real Windows Computer Control & Verification
 - **Objectives:** Verify `launch_app` window spawn (`pygetwindow`/PID poll), add Windows UI Automation (`uiautomation`/`pywinauto` optional clean adapter or PowerShell UIA helper) for selector-based UI actions alongside coordinate fallback, reliable `winget` pre-flight/verification, and file verification checks.

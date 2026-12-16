@@ -2,7 +2,26 @@
 
 All notable changes, verified baselines, and team checkpoints are recorded here. Do not record unverified features.
 
-## [Unreleased] — Working Tree on `phase-1/windows-app-control` (above `1502d9c`)
+## [Phase 1] — Branch `phase-1/security-and-intelligence`
+
+### Security & Critical Hotfixes (`4f1fd81`)
+- `server.py`: Fixed `_launch_background_job` `router.classify_route` + `retry_count` propagation, bound default host to `127.0.0.1`, replaced wildcard CORS with explicit localhost origins, added `local_security_middleware` (`Origin`/`Sec-Fetch-Site` CSRF guard + `X-SI-Token` auth + DOM meta/session bootstrap), and invoked `storage.reconcile_interrupted_jobs()` at startup.
+- `si_core/safety.py` & `si_core/storage.py`: Enforced unconditional confirmation gates for irreversible power actions, `fs_delete`, destructive CLI patterns, and sensitive browser operations even when `full_approval=True`; set default `full_approval="false"`; expanded `is_protected_path`; enabled SQLite `WAL` mode.
+- `si_core/tools_web.py`: Added multi-IP `_is_public_url` SSRF checks + Playwright `page.route` interception on `browser_automate` and `[UNTRUSTED_WEB_CONTENT]` framing on extracted web content.
+- `start_si.bat`, `frontend/src/main.jsx`, `frontend/src/utils/apiClient.js`: Repaired `pushd frontend` placement and wired transparent `X-SI-Token` injection on same-origin `/api/` fetches.
+- `tests/test_security_and_hotfixes.py`: Added 7 regression & security unit/API tests.
+
+### Intelligence Telemetry & Privacy-Aware Routing (`cf3d4b3`)
+- `si_core/telemetry.py`, `si_core/providers.py`, `si_core/storage.py`: Captured real `latency_ms`, `ttft_ms`, reported `input_tokens`/`output_tokens` (strictly `None` if unavailable — never fabricated), fallback lineage, tool counts, and `estimated_cost_usd` (`GET /api/intelligence/telemetry`).
+- `si_core/privacy.py`, `si_core/router.py`, `si_core/agent.py`, `server.py`: Implemented `public`/`normal`/`sensitive`/`local_only` classifier, credential/secret detection, `strict`/`balanced`/`local_only` routing policies preventing cloud leaks, cache exclusion for sensitive/local prompts, and transparent `routing_explanation`.
+- `tests/test_telemetry_and_privacy.py`: Added 2 unit/API tests verifying zero fabricated tokens and strict cloud blocking.
+
+### Structured Task Planner & Post-Action Verification (`76b64ec`)
+- `si_core/planner.py` & `si_core/storage.py`: Added typed `Plan`/`PlanStep` DAG with preconditions, postconditions, retry/timeout metadata, cancellation, and SQLite `task_plans` checkpoints (`GET /api/plans`, `GET /api/plans/{job_id}`).
+- `si_core/verifier.py`, `si_core/agent.py`: Added real postcondition verification (`launch_app` process/window check, `fs_write` existence+content match, `fs_copy_or_move` src/dst check, `fs_delete`, `switch_model`, `browser_automate` state/screenshot check).
+- `tests/test_planner_failover_and_verifier.py`: Added 4 regression tests covering online Gemini, offline Ollama, simulated failover, cancellation checkpoints, and tool verification (`13` tests total passing).
+
+## [26c406b] — Phase 0 Checkpoint & Audit Baseline on `phase-1/security-and-intelligence`
 
 ### Observed Uncommitted Changes (Preserved)
 - `si_core/voice.py` (`+124 / -?` lines): Upgraded 7 soft neural + Piper presets (`ava`, `velvet`, `aria`, `emma`, `jarvis`, `andrew`, `sonia`), humanized spoken-text path/unit normalizer (`prepare_spoken_text`), softened Piper noise scaling, and 22ms cosine fade envelope (`_apply_soft_envelope_wav`).

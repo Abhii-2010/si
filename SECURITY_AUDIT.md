@@ -4,9 +4,20 @@
 
 ---
 
-## Executive Summary
+## Phase 1 Security Remediation Status
 
-SI has solid foundational safeguards against accidental system-file corruption (`is_protected_path`), basic SSRF in `fetch_webpage` (`_is_public_url`), and a working Emergency STOP mechanism (`trigger_emergency_stop`). However, **five high/critical security and reliability vulnerabilities** currently expose the local Windows 11 host to unintended destructive actions, cross-origin exploitation, and browser SSRF.
+All critical/high Phase 0 findings have been resolved and covered by automated `unittest` + `TestClient` checks on branch `phase-1/security-and-intelligence`:
+
+- **SEC-01 [RESOLVED]:** Replaced wildcard CORS with explicit localhost origins (`http://localhost:8000`, `http://127.0.0.1:8000`, `http://localhost:5173`, `http://127.0.0.1:5173`), bound `server.py` to `127.0.0.1` by default, enforced `Origin`/`Sec-Fetch-Site` CSRF validation (`403`), and required `X-SI-Token` via `local_security_middleware` (`401` when missing/invalid).
+- **SEC-02 [RESOLVED]:** Moved mandatory gates ahead of `full_approval` in `si_core/safety.py` and changed default `full_approval` to `"false"` in `si_core/storage.py`. Power actions, `fs_delete`, destructive CLI commands, and external purchase/publish browser workflows can no longer auto-approve.
+- **SEC-03 [RESOLVED]:** Enforced `_is_public_url` (all `socket.getaddrinfo` results) on `browser_automate` starting URLs, `goto` steps, post-navigation URLs, and every Playwright network request via `page.route("**/*", _ssrf_route_guard)`.
+- **SEC-04 [MITIGATED]:** Framed `fetch_webpage` and `browser_automate` outputs inside `[UNTRUSTED_WEB_CONTENT]` data boundaries. *(PDF extraction framing and tool-output taint tracking remain recommended for Phase 2+.)*
+- **SEC-05 [RESOLVED]:** Added `si_core/privacy.py` classifying `public`/`normal`/`sensitive`/`local_only`, blocking cloud routing for secrets/PII, and skipping response cache for `sensitive`/`local_only`.
+- **SEC-06 & REL-01 [RESOLVED]:** Fixed `server.py` `router.classify_route` crash, fixed `start_si.bat` `pushd frontend`, expanded `is_protected_path` (`.git/config`, `.gnupg`, `.aws`, browser profiles, `.pem`/`.key`/`.pfx`/`.p12`, `si_memory.db`), enabled SQLite `WAL` mode, and added `reconcile_interrupted_jobs()` at startup.
+
+### Remaining Security & Resource Items
+- Implement RAM/VRAM concurrency semaphore when local Whisper.cpp + Ollama run concurrently on 4 GB VRAM.
+- Frame extracted PDF contents in `fs_read` cleanly alongside web untrusted envelopes.
 
 ---
 

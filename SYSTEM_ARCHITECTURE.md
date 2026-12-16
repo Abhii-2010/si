@@ -1,6 +1,6 @@
 # SI — System Architecture Assessment (Phase 0 Audit)
 
-**Repository:** `abhii-2010/si` (Branch: `phase-1/windows-app-control`, latest commit: `1502d9cccbbebe928f3e6867f2770f6d7df04a1a`)  
+**Repository:** `abhii-2010/si` (Branch: `phase-1/security-and-intelligence`, Phase 1 commits `4f1fd81`, `cf3d4b3`, `76b64ec`)  
 **Runtime Environment Verified:** Windows 11 (`16` CPU cores, `15.82 GB` RAM, `NVIDIA GeForce RTX 2050 4 GB VRAM`, Python `3.12`, Vite `8.3.5` + React `19.3.1`).
 
 ---
@@ -20,9 +20,9 @@ SI is a local-first web application backed by a Python FastAPI server (`server.p
                                      | HTTP REST + SSE (/api/chat/stream)
                                      v
 +-------------------------------------------------------------------------+
-| FastAPI Server (server.py)                                              |
-|  - Auth: NONE (CORS allow_origins=["*"])                                |
-|  - Background Workers: threading.Thread queues (no task recovery)       |
+| FastAPI Server (`server.py`, `host=127.0.0.1`)                         |
+|  - Auth: `X-SI-Token` + Origin / `Sec-Fetch-Site` CORS/CSRF middleware  |
+|  - Background Workers: `threading.Thread` + SQLite restart recovery      |
 +------------------------------------+------------------------------------+
                                      |
        +-----------------------------+-----------------------------+
@@ -82,28 +82,24 @@ Every chat/voice command currently traverses the following verified code path:
 
 | Layer | File | Observed Responsibility & Key Symbols |
 |---|---|---|
-| Entry / Launcher | `server.py` (`794` lines) | FastAPI REST + SSE host, static SPA server, background threads, `.env` loader |
-| CLI Entry | `main.py` (`36` lines) | Standalone CLI smoke test calling `agent.process_command` |
-| Scripts | `start_si.bat`, `start_si.ps1` | Bootstrap `.venv`, frontend build, and server launch (`start_si.bat` has broken `pushd`/`popd`) |
-| Orchestrator | `si_core/agent.py` | Fast-path matcher, multi-round streaming tool loop, tool selection, offline fallback |
-| Model Router | `si_core/router.py` | `classify_task_intent`, `build_execution_plan`, `switch_active_model` |
-| Providers | `si_core/providers.py` | `GeminiProvider`, `OpenAICompatibleProvider` (`<think>` filter, SSE tool accumulation) |
+| Entry / Launcher | `server.py` | FastAPI REST + SSE host, `local_security_middleware` (`X-SI-Token` + CORS/CSRF), `/api/plans`, `/api/intelligence/telemetry`, `reconcile_interrupted_jobs()` |
+| CLI & Scripts | `main.py`, `start_si.bat`, `start_si.ps1` | Standalone CLI quick-test; fixed `pushd`/`popd` frontend build flow in `start_si.bat` |
+| Orchestrator & Planner | `si_core/agent.py`, `si_core/planner.py`, `si_core/verifier.py` | Fast-path matcher, typed `Plan`/`PlanStep` checkpoints, `verify_tool_outcome` postcondition checks, streaming tool loop |
+| Routing & Privacy | `si_core/router.py`, `si_core/privacy.py` | `classify_route`, `classify_task_intent`, `build_execution_plan`, secret/PII classifier blocking cloud routing for `local_only` / strict `sensitive` |
+| Providers & Telemetry | `si_core/providers.py`, `si_core/telemetry.py` | `GeminiProvider`, `OpenAICompatibleProvider`, real `ttft_ms`/`latency_ms`/usage tokens (`None` when absent), cost estimator |
 | Connectivity | `si_core/connectivity.py` | TCP internet check, Ollama `/api/tags` & `/api/ps`, Gemini probe, `nvidia-smi` GPU telemetry |
-| Safety | `si_core/safety.py` | `assess_tool_call`, `is_protected_path`, `trigger_emergency_stop`, job cancel events |
-| Persistence | `si_core/storage.py` | SQLite WAL-less threadsafe store (`messages`, `tasks`, `notes`, `routines`, `activity_log`, `memories`, `jobs`, `approvals`, `preferences`, `brain_skills`, `brain_lessons`) |
-| Adaptive Brain | `si_core/brain.py` | Time-bucket episode distillation (`learn_from_episode`), error lessons, curriculum seeding |
-| Memory & Cache | `si_core/memory.py`, `si_core/cache.py`, `si_core/skills_kb.py`, `si_core/proactive.py` | Jaccard-deduped memories, LRU/TTL response cache, regex playbooks, proactive insight rules |
-| Language & Voice | `si_core/language.py`, `si_core/stt.py`, `si_core/voice.py` | Hinglish/Hindi/English detection, Whisper.cpp `base` STT, Edge Neural + Piper ONNX TTS |
-| Tools | `si_core/tools.py`, `tools_desktop.py`, `tools_files_dev.py`, `tools_web.py`, `laptop_control.py` | `47` declared tool functions across Windows automation, FS/PDF/CLI/Git/Docker, Web/Playwright, hardware |
-| Frontend SPA | `frontend/src/App.jsx`, `AgentMeshCanvas.jsx`, `CommandCenterDrawer.jsx`, `ProviderSettingsModal.jsx`, `MarkdownView.jsx` | Telemetry Mesh UI, Hub drawer, Settings modal, WAV audio capture (`audioRecorder.js`) |
-| Orphaned Frontend | `frontend/src/components/SIOrb.jsx`, `SIAnimatedAIWallpaper.jsx` | Exist on disk; **not imported or rendered** by `App.jsx` |
+| Safety | `si_core/safety.py` | Mandatory irreversible/destructive/external approval gates (`require_approval`), extended `is_protected_path`, Emergency STOP |
+| Persistence | `si_core/storage.py` | SQLite WAL store (`messages`, `tasks`, `notes`, `routines`, `activity_log`, `memories`, `jobs`, `approvals`, `preferences`, `brain_skills`, `brain_lessons`, `provider_telemetry`, `task_plans`) |
+| Adaptive Brain & Cache | `si_core/brain.py`, `si_core/memory.py`, `si_core/cache.py`, `si_core/skills_kb.py`, `si_core/proactive.py` | Episode distillation, curriculum playbooks, Jaccard-deduped memories, LRU/TTL response cache (skipped for sensitive/local_only) |
+| Language & Voice | `si_core/language.py`, `si_core/stt.py`, `si_core/voice.py` | Hinglish/Hindi/English detection, Whisper.cpp `base` STT, 7 Edge Neural + softened Piper ONNX presets |
+| Tools | `si_core/tools.py`, `tools_desktop.py`, `tools_files_dev.py`, `tools_web.py`, `laptop_control.py` | `47` declared tool functions + Playwright SSRF guard (`_is_public_url` + route interception) + untrusted web framing |
+| Frontend SPA & Auth | `frontend/src/App.jsx`, `utils/apiClient.js`, `AgentMeshCanvas.jsx`, `CommandCenterDrawer.jsx`, `ProviderSettingsModal.jsx` | Telemetry Mesh UI + transparent DOM `<meta>` / `/api/auth/session` `X-SI-Token` injection |
+| Tests | `tests/test_security_and_hotfixes.py`, `tests/test_telemetry_and_privacy.py`, `tests/test_planner_failover_and_verifier.py` | `13` automated `unittest` + `TestClient` regression & acceptance tests |
 
 ---
 
-## 4. Architectural Weaknesses Identified
+## 4. Remaining Architectural Items (Scheduled Next Phases)
 
-1. **Broken Background Job API (`server.py:460`)**: `_launch_background_job` calls `router.classify_route(...)`, which does not exist in `si_core/router.py`, causing `/api/jobs` and `/api/jobs/{id}/retry` to fail at runtime with `AttributeError`.
-2. **Monolithic Prompt + Regex Router (`agent.py`, `router.py`)**: Planning relies on single-shot LLM tool loops and brittle keyword regex (`"Define API"` triggers `"coding"`), without structured multi-step plan DAGs, pre/post-condition assertions, or confidence scoring before execution.
-3. **No Server-Restart Job Recovery**: Jobs left in `status='running'` or `'queued'` across restarts remain orphaned in SQLite indefinitely (visible in live DB: job `ac748d1222` stuck `'running'`).
-4. **Thread-per-Request Concurrency Without Resource Pools**: Unbounded `threading.Thread` spawning for commands, jobs, brain writes, and TTS/STT; heavy concurrent Whisper + Ollama loads can exhaust 4 GB VRAM / 16 GB RAM.
-5. **No Automated Test Suite**: `0` test files exist in the repository (`PYTEST_PATH: None`). Verification has relied on ad-hoc scripts.
+1. **Regex Intent Limits (`router.classify_task_intent`)**: Still relies on pattern heuristics before structured LLM planning; Phase 2+ will integrate calibrated classifier/confidence thresholds and `supervisor.py` role routing.
+2. **Offline OCR & UIA Selectors**: `capture_screen` still depends on Gemini Cloud when offline (`tesseract` absent); UI Automation selectors and WinRT OCR remain targeted for the Windows Control / Vision phase.
+3. **Knowledge Graph & Observability UI**: Structured `kg_entities`/`kg_edges`, Skills Compiler promotion gate (`draft` → `approved`), and Hub telemetry/plan panels remain planned for subsequent phases.

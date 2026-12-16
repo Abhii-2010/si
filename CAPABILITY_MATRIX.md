@@ -10,12 +10,13 @@ Status legend:
 |---|---|---|---|
 | **Core Routing** | Hybrid Cloud + Local Failover | **Working (Verified)** | `router.build_execution_plan` routes online requests to Gemini (`gemini-3.5-flash-lite` first) and falls back to Ollama (`si-operator:latest`). |
 | | Model Switcher (`API + UI + Tool`) | **Working (Verified)** | `POST /api/model/switch`, `tools.switch_model`, `_FAST_SWITCH_MODEL_RE`, and `.mesh-model-select` in `App.jsx`. |
-| | Cost / Token Usage Telemetry | **Missing** | Neither `GeminiProvider` nor `OpenAICompatibleProvider` captures token counts or latency histograms per model. |
-| | Privacy-Aware Local-Only Filter | **Missing** | `automatic` mode sends prompts (plus injected user memories) to Gemini Cloud whenever online, without PII/privacy sensitivity detection. |
+| | Cost / Token Usage Telemetry | **Working (Verified)** | `si_core/telemetry.py` + `provider_telemetry` SQLite records latency, TTFT, reported input/output tokens (`None` if omitted), fallbacks, and known cost via `GET /api/intelligence/telemetry`. |
+| | Privacy-Aware Local-Only Filter | **Working (Verified)** | `si_core/privacy.py` classifies `public` / `normal` / `sensitive` / `local_only`, blocks cloud routing for secrets/PII under `strict`/`balanced`/`local_only` policies, and emits transparent routing explanations. |
 | **Agent Engine** | Streaming Multi-Round Tool Loop | **Working (Verified)** | `agent._run_provider_loop` streams chunks (`max_rounds=12` Gemini, `6` Ollama) with `ThreadPoolExecutor` tool execution. |
 | | Deterministic Fast-Path (`<150ms`) | **Working (Verified)** | `_try_fast_path` handles volume/brightness/modes, telemetry, time, math, pending tasks, `switch_model`, single apps, URLs. |
-| | Structured Planner & Checkpoints | **Missing** | No explicit Plan object, step dependency graph, pre/post-assertions, or crash recovery for interrupted jobs. |
-| | Background Jobs (`BG` / Retry) | **Broken** | `server.py:460` calls nonexistent `router.classify_route(...)`, breaking `POST /api/jobs` and `POST /api/jobs/{id}/retry`. |
+| | Structured Planner & Checkpoints | **Working (Verified)** | `si_core/planner.py` tracks typed `Plan` / `PlanStep` state, dependencies, preconditions/postconditions, cancellation, and SQLite `task_plans` checkpoints (`GET /api/plans`). |
+| | Post-Action Tool Verification | **Working (Verified)** | `si_core/verifier.py` verifies `launch_app` PID/window, `fs_write` existence+content, `fs_copy_or_move`, `fs_delete`, `switch_model`, and `browser_automate` state/screenshot. |
+| | Background Jobs (`BG` / Retry) | **Working (Verified)** | Fixed `router.classify_route`, `_launch_background_job` `retry_count` return propagation, and startup `reconcile_interrupted_jobs()`. |
 | **Windows Control** | Hardware & OS Controls (`laptop_control`) | **Working (Verified)** | Volume/mute (`pycaw`), brightness (WMI), dark/light theme registry, media keys, lock/sleep/restart/shutdown, `ms-settings:`. |
 | | App Discovery & Launch (`launch_app`) | **Partial / Weak** | Resolves executables + Start Menu (`Get-StartApps` cached `5m`), **but** returns `ok: True` `0.2s` after `Popen` without verifying window creation. |
 | | Mouse, Keyboard, Scroll, Window Mgmt | **Partial / Weak** | `pyautogui` + `pygetwindow` + `pyperclip` work for coordinate/hotkey control, **no UI Automation (UIA)** accessibility tree selectors. |
@@ -33,9 +34,9 @@ Status legend:
 | | Offline STT (`stt.py`) | **Working (Verified)** | `pywhispercpp` (`ggml-base.bin` verified present) with `16kHz` WAV resampling & multilingual initial prompt. |
 | | Online + Offline Soft TTS (`voice.py`) | **Working (Verified)** | 7 Edge Neural presets (`AvaMultilingualNeural`, `EmmaMultilingualNeural`, etc.) + softened Piper ONNX (`en_US-amy-medium`, `hi_IN-priyamvada-medium`). |
 | **Web & Research** | Web Search, Fetch, Weather | **Working (Verified)** | `ddgs` search, `BeautifulSoup` extraction (`_is_public_url` SSRF guard), `wttr.in` weather. |
-| | Browser Automation (`browser_automate`) | **Partial / Weak** | Playwright multi-step click/fill/extract/screenshot works, **missing SSRF public-URL check** and untrusted-content isolation. |
-| **Security** | Protected Paths & Read-Only Safe Mode | **Working (Verified)** | Blocks writes/deletes to `\windows\`, `\program files\`, `\system32\`, `\.ssh\`, `.env`, `id_rsa`, `id_ed25519`. |
-| | Destructive / Sensitive Approval Gates | **Weak / Bypassed** | Default `full_approval=True` bypasses **all** `require_approval` checks (including `shutdown_laptop`, `fs_delete`, `rm -rf`, browser purchases). |
-| | Local API Auth & CORS Restriction | **Missing** | Wide-open `allow_origins=["*"]` + unauthenticated `/api/*` endpoints allow cross-origin local exploitation. |
-| **Frontend UX** | Agent Mesh UI + Hub + Settings | **Working (Verified)** | Builds cleanly (`499ms`), serves at `:8000`; `SIOrb.jsx` & `SIAnimatedAIWallpaper.jsx` are unused orphans on disk. |
-| **Testing** | Automated Unit / Integration Tests | **Missing** | `0` test files in repo (`pytest` not installed). |
+| | Browser Automation (`browser_automate`) | **Working (Verified)** | Playwright multi-step click/fill/extract/screenshot enforces `_is_public_url` + route interceptor SSRF guard and frames output in `[UNTRUSTED_WEB_CONTENT]`. |
+| **Security** | Protected Paths & Read-Only Safe Mode | **Working (Verified)** | `safety.is_protected_path` blocks `\windows\`, `\program files\`, `\system32\`, `\.ssh\`, `.gnupg`, `.aws`, `.git\config`, browser profiles, `.env`, keys, and `si_memory.db`. |
+| | Destructive / Sensitive Approval Gates | **Working (Verified)** | `shutdown`/`restart`/`sleep`, `fs_delete`, `_DESTRUCTIVE_CMD_RE`, and sensitive `browser_automate` actions ALWAYS require explicit approval regardless of `full_approval`. |
+| | Local API Auth & CORS Restriction | **Working (Verified)** | `server.py` binds `127.0.0.1` by default, restricts CORS to localhost origins, checks `Origin`/`Sec-Fetch-Site`, and requires `X-SI-Token`. |
+| **Frontend UX** | Agent Mesh UI + Hub + Settings | **Working (Verified)** | Builds cleanly (`vite build`), injects `<meta name="si-api-token">`, and attaches `X-SI-Token` via `utils/apiClient.js`; `SIOrb.jsx` & `SIAnimatedAIWallpaper.jsx` remain unused orphans on disk. |
+| **Testing** | Automated Unit / Integration Tests | **Working (Verified)** | `tests/` suite (`13` tests across `test_security_and_hotfixes.py`, `test_telemetry_and_privacy.py`, `test_planner_failover_and_verifier.py`) running via `unittest`. |
