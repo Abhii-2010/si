@@ -10,6 +10,8 @@ export default function ProviderSettingsModal({
   activeProvider = "",
   operationMode,
   setOperationMode,
+  privacyPolicy = "strict",
+  setPrivacyPolicy,
   preferredProvider,
   setPreferredProvider,
   localModel,
@@ -92,6 +94,7 @@ export default function ProviderSettingsModal({
         body: JSON.stringify({
           api_key: apiKeyInput.trim(),
           operation_mode: operationMode,
+          privacy_policy: privacyPolicy,
           preferred_provider: preferredProvider,
           ollama_base_url: ollamaBaseUrl.trim(),
           local_model: localModel,
@@ -193,6 +196,19 @@ export default function ProviderSettingsModal({
                   </select>
                 </label>
               </div>
+
+              <label>
+                PRIVACY &amp; DATA ROUTING POLICY:
+                <select
+                  value={privacyPolicy}
+                  onChange={(e) => setPrivacyPolicy?.(e.target.value)}
+                  className="si-modal-select"
+                >
+                  <option value="strict">Strict — Block cloud on sensitive/local-only prompts</option>
+                  <option value="balanced">Balanced — Local-only prompts never leave PC</option>
+                  <option value="local_only">Local Only — Enforce offline Ollama/Qwen for all requests</option>
+                </select>
+              </label>
 
               <div className="si-provider-box">
                 <div className="si-provider-box-head">

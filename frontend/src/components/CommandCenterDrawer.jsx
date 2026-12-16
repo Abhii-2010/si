@@ -11,8 +11,11 @@ export default function CommandCenterDrawer({
   onTrainBrain,
   onDeleteBrainSkill,
   jobs = [],
+  plans = [],
   files = { outputs: [], screenshots: [] },
   telemetry = null,
+  intelTelemetry = null,
+  privacyPolicy = "strict",
   ollama = null,
   gpu = null,
   cacheStats = null,
@@ -119,7 +122,64 @@ export default function CommandCenterDrawer({
       <div className="si-drawer-body">
         {tab === "jobs" && (
           <div className="si-tab-section">
-            {jobs.length === 0 ? (
+            {plans.length > 0 && (
+              <>
+                <div className="si-section-divider" style={{ marginTop: 0 }}>EXECUTION PLANS ({plans.length})</div>
+                <div className="si-item-list">
+                  {plans.map((p) => {
+                    const steps = Array.isArray(p.steps) ? p.steps : [];
+                    return (
+                      <div key={p.id} className={`si-job-card si-plan-card status-${p.status || "queued"}`}>
+                        <div className="si-routine-top">
+                          <span className={`si-job-badge status-${p.status || "queued"}`}>
+                            {(p.status || "queued").toUpperCase()}
+                          </span>
+                          <span className="si-task-meta">
+                            {p.route_tier ? `${String(p.route_tier).toUpperCase()} · ` : ""}
+                            {p.privacy_level ? `${String(p.privacy_level).toUpperCase()} · ` : ""}
+                            {steps.length} step{steps.length === 1 ? "" : "s"}
+                          </span>
+                        </div>
+                        <div className="si-task-title" style={{ marginTop: "4px" }}>{p.goal}</div>
+                        {p.routing_explanation && (
+                          <div className="si-task-meta" style={{ marginTop: "3px" }}>{p.routing_explanation}</div>
+                        )}
+                        {steps.length > 0 && (
+                          <div className="si-plan-steps">
+                            {steps.map((st) => (
+                              <div key={st.id} className={`si-plan-step-row state-${st.state || "pending"}`}>
+                                <span className={`si-step-badge state-${st.state || "pending"}`}>
+                                  {(st.state || "pending").toUpperCase()}
+                                </span>
+                                <div className="si-plan-step-text">
+                                  <div>{st.description}</div>
+                                  {st.verification_result?.summary && (
+                                    <div className="si-step-verify">
+                                      {st.verification_result.verified ? "✓ Verified:" : "⚠ Check:"} {st.verification_result.summary}
+                                    </div>
+                                  )}
+                                  {st.error && <div className="si-job-error">{st.error}</div>}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {(p.status === "running" || p.status === "queued" || p.status === "paused") && p.job_id && (
+                          <div className="si-job-actions">
+                            <button type="button" className="si-mini-btn" onClick={() => onCancelJob?.(p.job_id)}>
+                              ■ CANCEL PLAN
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="si-section-divider">BACKGROUND JOBS ({jobs.length})</div>
+              </>
+            )}
+
+            {jobs.length === 0 && plans.length === 0 ? (
               <p className="si-empty-hint">No execution jobs recorded yet. Send a command or run a background job.</p>
             ) : (
               <div className="si-item-list">
@@ -430,6 +490,41 @@ export default function CommandCenterDrawer({
               </div>
             ) : (
               <p className="si-empty-hint">Telemetry unavailable while backend is offline.</p>
+            )}
+
+            <div className="si-section-divider">MODEL INTELLIGENCE TELEMETRY ({privacyPolicy.toUpperCase()})</div>
+            {intelTelemetry?.summary ? (
+              <div className="si-telemetry-panel">
+                <div className="si-telemetry-row">
+                  <span>CALLS / FALLBACKS</span>
+                  <strong>{intelTelemetry.summary.total_calls} calls · {intelTelemetry.summary.fallback_count} fallbacks</strong>
+                </div>
+                <div className="si-telemetry-row">
+                  <span>AVG LATENCY / TTFT</span>
+                  <strong>
+                    {intelTelemetry.summary.avg_latency_ms} ms · TTFT {intelTelemetry.summary.avg_ttft_ms} ms
+                  </strong>
+                </div>
+                <div className="si-telemetry-row">
+                  <span>EST. CLOUD COST</span>
+                  <strong>${Number(intelTelemetry.summary.est_cost_usd || 0).toFixed(5)}</strong>
+                </div>
+                {Array.isArray(intelTelemetry.recent) && intelTelemetry.recent.slice(0, 6).map((row) => (
+                  <div key={row.id} className="si-activity-row" style={{ marginTop: "4px" }}>
+                    <span className={`si-act-badge ${row.success ? "ok" : "err"}`}>
+                      {row.provider}/{row.model}
+                    </span>
+                    <span className="si-act-summary">
+                      {row.latency_ms}ms
+                      {row.total_tokens != null ? ` · ${row.total_tokens} tok` : ""}
+                      {row.fallback_used ? " · fallback" : ""}
+                      {row.error ? ` · ${row.error}` : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="si-empty-hint">No model telemetry recorded yet.</p>
             )}
 
             <div className="si-section-divider">RECENT EXECUTION AUDIT</div>

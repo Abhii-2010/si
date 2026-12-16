@@ -69,10 +69,13 @@ export default function App() {
   const [insights, setInsights] = useState([]);
   const [activity, setActivity] = useState([]);
   const [telemetry, setTelemetry] = useState(null);
+  const [intelTelemetry, setIntelTelemetry] = useState(null);
+  const [plans, setPlans] = useState([]);
   const [connectivity, setConnectivity] = useState(null);
   const [cacheStats, setCacheStats] = useState(null);
 
   const [operationMode, setOperationMode] = useState("automatic");
+  const [privacyPolicy, setPrivacyPolicy] = useState("strict");
   const [preferredProvider, setPreferredProvider] = useState("auto");
   const [localModel, setLocalModel] = useState("auto");
   const [cloudModel, setCloudModel] = useState("auto");
@@ -82,6 +85,7 @@ export default function App() {
   const [activeProvider, setActiveProvider] = useState("ollama");
 
   const [liveStatus, setLiveStatus] = useState("");
+  const [liveRouteInfo, setLiveRouteInfo] = useState(null);
   const [liveTools, setLiveTools] = useState([]);
   const [streamingText, setStreamingText] = useState("");
   const [toastMsg, setToastMsg] = useState("");
@@ -107,7 +111,7 @@ export default function App() {
   ]);
 
   const [pcControlArmed, setPcControlArmed] = useState(true);
-  const [fullApproval, setFullApproval] = useState(true);
+  const [fullApproval, setFullApproval] = useState(false);
   const [decidingApprovalId, setDecidingApprovalId] = useState("");
   const [toolCount, setToolCount] = useState(44);
   const [activeModel, setActiveModel] = useState("si-operator:latest");
@@ -173,7 +177,7 @@ export default function App() {
 
   const syncDashboardData = useCallback(async () => {
     try {
-      const [histRes, taskRes, noteRes, routRes, memRes, brainRes, jobRes, appRes, fileRes, actRes, insRes] =
+      const [histRes, taskRes, noteRes, routRes, memRes, brainRes, jobRes, planRes, telRes, appRes, fileRes, actRes, insRes] =
         await Promise.all([
           fetch(`${API_BASE}/api/history`),
           fetch(`${API_BASE}/api/tasks`),
@@ -182,6 +186,8 @@ export default function App() {
           fetch(`${API_BASE}/api/memories`),
           fetch(`${API_BASE}/api/brain/status`),
           fetch(`${API_BASE}/api/jobs`),
+          fetch(`${API_BASE}/api/plans?limit=15`),
+          fetch(`${API_BASE}/api/intelligence/telemetry?limit=40`),
           fetch(`${API_BASE}/api/approvals`),
           fetch(`${API_BASE}/api/files`),
           fetch(`${API_BASE}/api/activity`),
@@ -208,6 +214,8 @@ export default function App() {
       if (memRes.ok) setMemories((await memRes.json()).memories || []);
       if (brainRes.ok) setBrainData(await brainRes.json());
       if (jobRes.ok) setJobs((await jobRes.json()).jobs || []);
+      if (planRes.ok) setPlans((await planRes.json()).plans || []);
+      if (telRes.ok) setIntelTelemetry(await telRes.json());
       if (appRes.ok) setApprovals((await appRes.json()).approvals || []);
       if (fileRes.ok) setFiles(await fileRes.json());
       if (actRes.ok) setActivity((await actRes.json()).activity || []);
@@ -233,6 +241,7 @@ export default function App() {
         }
         if (data.active_provider) setActiveProvider(data.active_provider);
         if (data.operation_mode) setOperationMode(data.operation_mode);
+        if (data.privacy_policy) setPrivacyPolicy(data.privacy_policy);
         if (data.preferred_provider) setPreferredProvider(data.preferred_provider);
         if (data.local_model) setLocalModel(data.local_model);
         if (data.cloud_model) setCloudModel(data.cloud_model);
@@ -642,6 +651,7 @@ export default function App() {
     setInputText("");
     setOrbState("thinking");
     setLiveStatus("Dispatching...");
+    setLiveRouteInfo(null);
     setLiveTools([]);
     setStreamingText("");
 
@@ -681,6 +691,14 @@ export default function App() {
 
           if (ev.type === "status") {
             setLiveStatus(ev.message || "Processing...");
+            if (ev.route_tier || ev.privacy_level || ev.routing_explanation || ev.plan_id) {
+              setLiveRouteInfo({
+                tier: ev.route_tier || "",
+                privacyLevel: ev.privacy_level || "",
+                explanation: ev.routing_explanation || "",
+                planId: ev.plan_id || "",
+              });
+            }
           } else if (ev.type === "chunk") {
             setStreamingText((prev) => prev + (ev.delta || ""));
           } else if (ev.type === "tool_start") {
@@ -704,15 +722,24 @@ export default function App() {
             if (ev.model) setActiveModel(ev.model);
             if (ev.provider) setActiveProvider(ev.provider);
             setLiveStatus("");
+            setLiveRouteInfo(null);
             setLiveTools([]);
             setStreamingText("");
+            if (ev.plan) {
+              setPlans((prev) => [ev.plan, ...prev.filter((p) => p.id !== ev.plan.id)].slice(0, 15));
+            }
+            fetch(`${API_BASE}/api/intelligence/telemetry?limit=40`).then((r) => (r.ok ? r.json() : null)).then((t) => t && setIntelTelemetry(t));
             setConversation((prev) => [
               ...prev,
               {
                 sender: "si",
                 text: ev.response,
                 model: ev.model || activeModel,
+                provider: ev.provider || activeProvider,
                 route_tier: ev.route_tier,
+                privacy_level: ev.privacy_level,
+                routing_explanation: ev.routing_explanation,
+                telemetry: ev.telemetry || null,
                 response_language: ev.response_language,
                 duration_ms: ev.duration_ms,
                 actions: ev.actions || [],
@@ -960,6 +987,7 @@ export default function App() {
         if (data.model) setActiveModel(data.model);
         if (data.active_provider) setActiveProvider(data.active_provider);
         if (data.operation_mode) setOperationMode(data.operation_mode);
+        if (data.privacy_policy) setPrivacyPolicy(data.privacy_policy);
         if (data.preferred_provider) setPreferredProvider(data.preferred_provider);
         if (data.local_model) setLocalModel(data.local_model);
         if (data.cloud_model) setCloudModel(data.cloud_model);
@@ -1315,6 +1343,8 @@ export default function App() {
                     <div className="mesh-si-meta">
                       <span>
                         SI // {(msg.model || "core").replace(":latest", "")}
+                        {msg.privacy_level ? ` · ${String(msg.privacy_level).toUpperCase()}` : ""}
+                        {msg.telemetry?.latency_ms ? ` · ${msg.telemetry.latency_ms}ms` : ""}
                         {msg.response_language ? ` · ${msg.response_language}` : ""}
                       </span>
                       <button
@@ -1328,6 +1358,11 @@ export default function App() {
                     <div className="mesh-si-body">
                       <MarkdownView text={msg.text} />
                     </div>
+                    {msg.routing_explanation && (
+                      <div className="si-route-note" title="Routing policy decision">
+                        {msg.routing_explanation}
+                      </div>
+                    )}
                     {Array.isArray(msg.actions) &&
                       msg.actions.some((a) => a.screenshot_url || a.download_url) && (
                         <div className="si-artifacts-strip">
@@ -1384,6 +1419,11 @@ export default function App() {
                                       {argLine && <code className="exec-step-args">{argLine}</code>}
                                     </div>
                                     <div className="exec-step-summary">{a.summary}</div>
+                                    {a.verification?.summary && (
+                                      <div className={`si-verify-pill ${a.verification.verified ? "ok" : "warn"}`}>
+                                        {a.verification.verified ? "✓ Verified:" : "⚠ Check:"} {a.verification.summary}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               );
@@ -1424,6 +1464,12 @@ export default function App() {
                   </div>
 
                   {liveStatus && <div className="exec-live-status">{liveStatus}</div>}
+                  {liveRouteInfo?.explanation && (
+                    <div className="si-route-note">
+                      {liveRouteInfo.privacyLevel ? `[${liveRouteInfo.privacyLevel.toUpperCase()}] ` : ""}
+                      {liveRouteInfo.explanation}
+                    </div>
+                  )}
 
                   {liveTools.length > 0 && (
                     <div className="exec-steps-list">
@@ -1440,6 +1486,11 @@ export default function App() {
                                 {argLine && <code className="exec-step-args">{argLine}</code>}
                               </div>
                               {lt.summary && <div className="exec-step-summary">{lt.summary}</div>}
+                              {lt.verification?.summary && (
+                                <div className={`si-verify-pill ${lt.verification.verified ? "ok" : "warn"}`}>
+                                  {lt.verification.verified ? "✓ Verified:" : "⚠ Check:"} {lt.verification.summary}
+                                </div>
+                              )}
                             </div>
                           </div>
                         );
@@ -1646,8 +1697,11 @@ export default function App() {
           }
         }}
         jobs={jobs}
+        plans={plans}
         files={files}
         telemetry={telemetry}
+        intelTelemetry={intelTelemetry}
+        privacyPolicy={privacyPolicy}
         ollama={
           connectivity
             ? {
@@ -1731,6 +1785,8 @@ export default function App() {
         activeProvider={activeProvider}
         operationMode={operationMode}
         setOperationMode={setOperationMode}
+        privacyPolicy={privacyPolicy}
+        setPrivacyPolicy={setPrivacyPolicy}
         preferredProvider={preferredProvider}
         setPreferredProvider={setPreferredProvider}
         localModel={localModel}
