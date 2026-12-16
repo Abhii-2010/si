@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 from google.genai import types
 
-from si_core import brain, cache, connectivity, language, memory, providers, router, safety, skills_kb, storage, tools
+from si_core import brain, cache, connectivity, language, memory, providers, router, safety, skills_kb, storage, telemetry, tools
 
 _TOOL_GROUP_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
     (
@@ -726,6 +726,11 @@ def _run_provider_loop(
     pending_approvals: list[dict[str, Any]] = []
     steps_log: list[str] = []
     final_text = ""
+    first_ttft_ms: int | None = None
+    sum_in_tokens = 0
+    sum_out_tokens = 0
+    all_tokens_reported = True
+    rounds_run = 0
 
     max_rounds = 6 if provider_name == "ollama" else 12
     for round_idx in range(max_rounds):
@@ -747,6 +752,15 @@ def _run_provider_loop(
 
         if resp is None:
             break
+
+        rounds_run += 1
+        if first_ttft_ms is None and resp.ttft_ms is not None:
+            first_ttft_ms = resp.ttft_ms
+        if resp.input_tokens is not None and resp.output_tokens is not None:
+            sum_in_tokens += int(resp.input_tokens)
+            sum_out_tokens += int(resp.output_tokens)
+        else:
+            all_tokens_reported = False
 
         if not resp.tool_calls:
             final_text = resp.text or ("All requested operations have been executed." if actions_taken else "")
@@ -819,6 +833,9 @@ def _run_provider_loop(
         "actions": actions_taken,
         "pending_approvals": pending_approvals,
         "steps": steps_log,
+        "ttft_ms": first_ttft_ms,
+        "input_tokens": sum_in_tokens if (rounds_run > 0 and all_tokens_reported) else None,
+        "output_tokens": sum_out_tokens if (rounds_run > 0 and all_tokens_reported) else None,
     }
 
 
@@ -857,6 +874,9 @@ def stream_command(
     )
     intent = plan["intent"]
     targets = plan["targets"]
+    priv_info = plan.get("privacy") or {"classification": "normal", "cloud_allowed": True, "explanation": ""}
+    privacy_level = priv_info.get("classification", "normal")
+    routing_explanation = plan.get("routing_explanation", "")
 
     if job_id is None:
         job = storage.create_job(title=clean_prompt[:80], prompt=clean_prompt, route_tier=intent)
@@ -867,13 +887,15 @@ def stream_command(
         "type": "status",
         "job_id": job_id,
         "route_tier": intent,
+        "privacy_level": privacy_level,
+        "routing_explanation": routing_explanation,
         "detected_language": lang_info["detected"],
         "response_language": target_lang,
-        "message": f"Intent: {intent} · Lang: {target_lang} · Mode: {plan['mode']}...",
+        "message": f"Intent: {intent} · Privacy: {privacy_level} · Lang: {target_lang} · Mode: {plan['mode']}...",
     }
 
-    # 1. Cache lookup for static informational queries
-    cached = cache.RESPONSE_CACHE.get(f"{target_lang}::{clean_prompt}", intent)
+    # 1. Cache lookup for static public/normal informational queries (never cache sensitive/local_only)
+    cached = None if privacy_level in {"sensitive", "local_only"} else cache.RESPONSE_CACHE.get(f"{target_lang}::{clean_prompt}", intent)
     # Never replay cached chat advice for an action request; app commands must execute now.
     if cached and intent != "app_launch":
         storage.add_message("user", clean_prompt, session_id=session_id)
@@ -923,16 +945,27 @@ def stream_command(
         }
         return
 
-    # 3. Offline Deterministic Mode when NO AI provider is available
+    # 3. Offline / Privacy-Protected Fallback when NO permitted AI provider is available
     if not targets:
         storage.add_message("user", clean_prompt, session_id=session_id)
-        fb = _offline_deterministic_fallback(clean_prompt, job_id, conn)
-        storage.add_message("si", fb["response"], model="offline-operator", actions=fb["actions"], session_id=session_id)
+        if not priv_info.get("cloud_allowed", True):
+            fb = {
+                "response": (
+                    f"Blocked cloud routing (`{privacy_level}` data detected: {', '.join(priv_info.get('reasons') or ['privacy_policy'])}), "
+                    "and local Ollama is currently unavailable. Start local Ollama (`ollama serve`) to process sensitive/local-only requests privately."
+                ),
+                "actions": [],
+            }
+            model_used = "privacy-guard"
+        else:
+            fb = _offline_deterministic_fallback(clean_prompt, job_id, conn)
+            model_used = "offline-operator"
+        storage.add_message("si", fb["response"], model=model_used, actions=fb["actions"], session_id=session_id)
         dur = int((time.time() - t0) * 1000)
         storage.update_job(
             job_id,
             status="completed",
-            model_used="offline-operator",
+            model_used=model_used,
             tools_json=json.dumps([a["tool"] for a in fb["actions"]]),
             result_text=fb["response"],
             duration_ms=dur,
@@ -943,9 +976,11 @@ def stream_command(
             "status": "success",
             "job_id": job_id,
             "response": fb["response"],
-            "provider": "offline-operator",
-            "model": "offline-operator",
+            "provider": model_used,
+            "model": model_used,
             "route_tier": "offline",
+            "privacy_level": privacy_level,
+            "routing_explanation": routing_explanation,
             "detected_language": lang_info["detected"],
             "response_language": target_lang,
             "actions": fb["actions"],
@@ -977,10 +1012,12 @@ def stream_command(
 
     storage.add_message("user", clean_prompt, session_id=session_id)
     last_error = ""
+    fallback_from = ""
 
     for target in targets:
         prov_name = target["provider"]
         model_name = target["model"]
+        attempt_t0 = time.perf_counter()
         if safety.is_aborted(job_id):
             yield {"type": "error", "job_id": job_id, "error": "Operation stopped by user."}
             return
@@ -1016,6 +1053,23 @@ def stream_command(
             pending_approvals = loop_result.get("pending_approvals", [])
             steps_log = loop_result.get("steps", [])
 
+            attempt_ms = int((time.perf_counter() - attempt_t0) * 1000)
+            tel_row = telemetry.record_provider_call(
+                job_id=job_id,
+                provider=prov_name,
+                model=model_name,
+                intent=intent,
+                privacy_level=privacy_level,
+                latency_ms=attempt_ms,
+                ttft_ms=loop_result.get("ttft_ms"),
+                input_tokens=loop_result.get("input_tokens"),
+                output_tokens=loop_result.get("output_tokens"),
+                tool_calls_count=len(actions_taken),
+                tool_names=[a["tool"] for a in actions_taken],
+                success=True,
+                fallback_from=fallback_from,
+            )
+
             dur = int((time.time() - t0) * 1000)
             job_status = "waiting_approval" if pending_approvals else "completed"
             model_tag = f"{prov_name}:{model_name}" if prov_name != "gemini" else model_name
@@ -1040,13 +1094,24 @@ def stream_command(
                 "provider": prov_name,
                 "model": model_tag,
                 "route_tier": intent,
+                "privacy_level": privacy_level,
+                "routing_explanation": routing_explanation,
                 "detected_language": lang_info["detected"],
                 "response_language": target_lang,
                 "actions": actions_taken,
                 "pending_approvals": pending_approvals,
                 "duration_ms": dur,
+                "telemetry": {
+                    "latency_ms": attempt_ms,
+                    "ttft_ms": loop_result.get("ttft_ms"),
+                    "input_tokens": loop_result.get("input_tokens"),
+                    "output_tokens": loop_result.get("output_tokens"),
+                    "estimated_cost_usd": tel_row.get("estimated_cost_usd"),
+                    "fallback_from": fallback_from,
+                },
             }
-            cache.RESPONSE_CACHE.set(f"{target_lang}::{clean_prompt}", intent, payload)
+            if privacy_level not in {"sensitive", "local_only"}:
+                cache.RESPONSE_CACHE.set(f"{target_lang}::{clean_prompt}", intent, payload)
             threading.Thread(
                 target=brain.learn_from_episode,
                 args=(clean_prompt, intent, actions_taken, final_text, True, ""),
@@ -1057,10 +1122,23 @@ def stream_command(
 
         except Exception as exc:
             err_msg = str(exc)
+            attempt_ms = int((time.perf_counter() - attempt_t0) * 1000)
             if "ABORTED_BY_USER" in err_msg:
                 storage.update_job(job_id, status="cancelled", error_text="Stopped by user")
                 yield {"type": "error", "job_id": job_id, "error": "Execution halted by Emergency STOP."}
                 return
+            telemetry.record_provider_call(
+                job_id=job_id,
+                provider=prov_name,
+                model=model_name,
+                intent=intent,
+                privacy_level=privacy_level,
+                latency_ms=attempt_ms,
+                success=False,
+                fallback_from=fallback_from,
+                error_text=err_msg,
+            )
+            fallback_from = f"{prov_name}:{model_name}"
             last_error = f"{prov_name}:{model_name} -> {err_msg}"
             if prov_name == "gemini":
                 low_err = err_msg.lower()

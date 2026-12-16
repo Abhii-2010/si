@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any
 
-from si_core import connectivity, storage
+from si_core import connectivity, privacy, storage
 
 _CODING_RE = re.compile(
     r"\b(code|debug|fix|error|errors|bug|python|java|c\+\+|cpp|javascript|typescript|react|vite|"
@@ -121,9 +121,12 @@ def build_execution_plan(
     compat_model = prefs.get("openai_compat_model", os.getenv("OPENAI_COMPAT_MODEL", "")).strip()
 
     intent = classify_task_intent(prompt)
+    privacy_policy = prefs.get("privacy_policy", "strict")
+    priv = privacy.classify_prompt_privacy(prompt, policy=privacy_policy)
+    cloud_allowed = bool(priv["cloud_allowed"])
 
     def _cloud_candidates(chain: list[str]) -> list[dict[str, str]]:
-        if not gemini_ok:
+        if not gemini_ok or not cloud_allowed:
             return []
         ordered = [m for m in chain if not connectivity.is_model_cooled_down(m)] or list(chain)
         for pin in (preferred_model, configured_cloud):
@@ -141,9 +144,28 @@ def build_execution_plan(
     def _compat_candidates() -> list[dict[str, str]]:
         if not compat_ok or not compat_model:
             return []
+        is_local_endpoint = "127.0.0.1" in prefs.get("openai_compat_url", "") or "localhost" in prefs.get("openai_compat_url", "")
+        if not cloud_allowed and not is_local_endpoint:
+            return []
         return [{"provider": "openai_compat", "model": compat_model}]
 
     targets: list[dict[str, str]] = []
+
+    def _finish(reason: str) -> dict[str, Any]:
+        primary = f"{targets[0]['provider']}:{targets[0]['model']}" if targets else "none"
+        return {
+            "intent": intent,
+            "mode": mode,
+            "targets": targets,
+            "privacy": priv,
+            "routing_explanation": f"{priv['explanation']} Route({intent}, mode={mode}) -> {primary}. {reason}".strip(),
+        }
+
+    # Privacy strict lock: never send local-only / blocked sensitive prompts to cloud
+    if not cloud_allowed:
+        targets.extend(_local_candidates())
+        targets.extend(_compat_candidates())
+        return _finish("Enforced local-only execution due to privacy classification.")
 
     # Explicit per-request override from UI / voice selector
     if preferred_model.startswith("ollama:"):
@@ -152,53 +174,51 @@ def build_execution_plan(
             targets.append({"provider": "ollama", "model": m})
         if mode != "local":
             targets.extend(_cloud_candidates(GEMINI_CLOUD_CHAIN))
-        return {"intent": intent, "mode": mode, "targets": targets}
+        return _finish("User pinned Ollama model.")
 
     if preferred_model and preferred_model not in {"auto", "local"} and not preferred_model.startswith("ollama:"):
         cloud_chain = GEMINI_CODING_CHAIN if intent == "coding" else (GEMINI_FAST_CHAIN if intent in {"simple", "local_op", "app_launch"} else GEMINI_CLOUD_CHAIN)
         targets.extend(_cloud_candidates(cloud_chain))
         targets.extend(_local_candidates())
         targets.extend(_compat_candidates())
-        return {"intent": intent, "mode": mode, "targets": targets}
+        return _finish(f"User pinned cloud model '{preferred_model}'.")
 
     # Explicit Local-Only mode (never routes to cloud)
     if mode == "local" or preferred_model == "local" or pref_provider == "ollama":
         targets.extend(_local_candidates())
         if mode != "local" and pref_provider != "ollama":
             targets.extend(_cloud_candidates(GEMINI_CLOUD_CHAIN))
-        return {"intent": intent, "mode": mode, "targets": targets}
+        return _finish("Local mode active.")
 
     # Explicit Custom OpenAI-compatible provider
     if pref_provider == "openai_compat":
         targets.extend(_compat_candidates())
         targets.extend(_cloud_candidates(GEMINI_CLOUD_CHAIN))
         targets.extend(_local_candidates())
-        return {"intent": intent, "mode": mode, "targets": targets}
+        return _finish("Custom OpenAI-compatible provider prioritized.")
 
     # Explicit Cloud-Preferred mode (falls back to Local Qwen on failure/unavailability)
     if mode == "cloud" or pref_provider == "gemini":
         cloud_chain = GEMINI_CODING_CHAIN if intent == "coding" else (GEMINI_FAST_CHAIN if intent == "simple" else GEMINI_CLOUD_CHAIN)
         targets.extend(_cloud_candidates(cloud_chain))
         targets.extend(_local_candidates())
-        return {"intent": intent, "mode": mode, "targets": targets}
+        return _finish("Cloud-preferred mode with local fallback.")
 
     # AUTOMATIC CLOUD-FIRST + OFFLINE FALLBACK ROUTING:
-    # - Network & Gemini available -> Always use Gemini Cloud first for fastest responses
-    # - Offline / Gemini unavailable -> Fall back automatically to Local Ollama (Qwen / si-operator)
     if not gemini_ok:
         targets.extend(_local_candidates())
         targets.extend(_compat_candidates())
-    else:
-        cloud_chain = (
-            GEMINI_CODING_CHAIN
-            if intent == "coding"
-            else (GEMINI_FAST_CHAIN if intent in {"simple", "local_op", "app_launch"} else GEMINI_CLOUD_CHAIN)
-        )
-        targets.extend(_cloud_candidates(cloud_chain))
-        targets.extend(_local_candidates())
-        targets.extend(_compat_candidates())
+        return _finish("Gemini unavailable; routed to local Ollama.")
 
-    return {"intent": intent, "mode": mode, "targets": targets}
+    cloud_chain = (
+        GEMINI_CODING_CHAIN
+        if intent == "coding"
+        else (GEMINI_FAST_CHAIN if intent in {"simple", "local_op", "app_launch"} else GEMINI_CLOUD_CHAIN)
+    )
+    targets.extend(_cloud_candidates(cloud_chain))
+    targets.extend(_local_candidates())
+    targets.extend(_compat_candidates())
+    return _finish("Automatic Gemini-first routing with local Ollama fallback.")
 
 
 def classify_route(

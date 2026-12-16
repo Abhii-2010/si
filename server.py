@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from si_core import agent, brain, cache, connectivity, laptop_control, memory, proactive, providers, router, safety, storage, stt, tools, voice
+from si_core import agent, brain, cache, connectivity, laptop_control, memory, privacy, proactive, providers, router, safety, storage, stt, telemetry, tools, voice
 
 BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
@@ -170,6 +170,7 @@ async def get_status() -> dict[str, Any]:
         "has_api_key": bool(api_key and len(api_key) > 5),
         "pc_control_armed": safety.is_pc_control_armed(),
         "full_approval": safety.is_full_approval_enabled(),
+        "privacy_policy": prefs.get("privacy_policy", "strict"),
         "operation_mode": prefs.get("operation_mode", "automatic"),
         "preferred_provider": prefs.get("preferred_provider", "auto"),
         "ollama_base_url": prefs.get("ollama_base_url", "http://127.0.0.1:11434/v1"),
@@ -273,6 +274,11 @@ async def get_telemetry() -> dict[str, Any]:
     return await asyncio.to_thread(tools.get_system_telemetry)
 
 
+@app.get("/api/intelligence/telemetry")
+async def get_intelligence_telemetry(limit: int = 60) -> dict[str, Any]:
+    return await asyncio.to_thread(telemetry.get_telemetry_summary, limit)
+
+
 @app.get("/api/insights")
 async def get_insights() -> dict[str, Any]:
     tel = await asyncio.to_thread(tools.get_system_telemetry)
@@ -296,6 +302,8 @@ async def update_config(request: Request) -> dict[str, Any]:
         storage.set_preference("theme", "light" if body["theme"] == "light" else "dark")
     if "operation_mode" in body and body["operation_mode"] in {"automatic", "local", "cloud"}:
         storage.set_preference("operation_mode", body["operation_mode"])
+    if "privacy_policy" in body and str(body["privacy_policy"]).strip().lower() in set(privacy.VALID_POLICIES):
+        storage.set_preference("privacy_policy", str(body["privacy_policy"]).strip().lower())
     if "preferred_provider" in body and body["preferred_provider"] in {"auto", "ollama", "gemini", "openai_compat"}:
         storage.set_preference("preferred_provider", body["preferred_provider"])
     if "ollama_base_url" in body and str(body["ollama_base_url"]).strip():
@@ -337,6 +345,7 @@ async def update_config(request: Request) -> dict[str, Any]:
         "has_api_key": bool(api_key and len(api_key) > 5),
         "preferred_model": os.getenv("SI_MODEL", "auto"),
         "operation_mode": prefs.get("operation_mode", "automatic"),
+        "privacy_policy": prefs.get("privacy_policy", "strict"),
         "preferred_provider": prefs.get("preferred_provider", "auto"),
         "local_model": prefs.get("local_model", "auto"),
         "cloud_model": prefs.get("cloud_model", "auto"),

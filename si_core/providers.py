@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import time
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, get_type_hints
@@ -20,6 +21,10 @@ class ProviderResponse:
     raw_assistant_message: Any
     provider: str
     model: str
+    latency_ms: int = 0
+    ttft_ms: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 def _py_type_to_json_schema(ann: Any) -> str:
@@ -155,6 +160,10 @@ class OpenAICompatibleProvider:
         tc_acc: dict[int, dict[str, str]] = {}
         in_think_block = False
         pending_buf = ""
+        t0 = time.perf_counter()
+        ttft_ms: int | None = None
+        input_tokens: int | None = None
+        output_tokens: int | None = None
 
         with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
             for raw_line in resp:
@@ -169,11 +178,27 @@ class OpenAICompatibleProvider:
                 except json.JSONDecodeError:
                     continue
 
+                usage = chunk.get("usage")
+                if isinstance(usage, dict):
+                    pt = usage.get("prompt_tokens")
+                    ct = usage.get("completion_tokens")
+                    if isinstance(pt, int):
+                        input_tokens = pt
+                    if isinstance(ct, int):
+                        output_tokens = ct
+                elif isinstance(chunk.get("prompt_eval_count"), int) or isinstance(chunk.get("eval_count"), int):
+                    if isinstance(chunk.get("prompt_eval_count"), int):
+                        input_tokens = int(chunk["prompt_eval_count"])
+                    if isinstance(chunk.get("eval_count"), int):
+                        output_tokens = int(chunk["eval_count"])
+
                 choice = (chunk.get("choices") or [{}])[0]
                 delta = choice.get("delta") or {}
 
                 # Accumulate tool calls
                 for tc in delta.get("tool_calls") or []:
+                    if ttft_ms is None:
+                        ttft_ms = int((time.perf_counter() - t0) * 1000)
                     idx = int(tc.get("index", 0))
                     slot = tc_acc.setdefault(idx, {"id": tc.get("id") or f"call_{idx}", "name": "", "arguments": ""})
                     if tc.get("id"):
@@ -202,6 +227,8 @@ class OpenAICompatibleProvider:
                             if start_idx != -1:
                                 before = pending_buf[:start_idx]
                                 if before:
+                                    if ttft_ms is None:
+                                        ttft_ms = int((time.perf_counter() - t0) * 1000)
                                     text_parts.append(before)
                                     yield {"type": "delta", "text": before}
                                 pending_buf = pending_buf[start_idx + 7 :]
@@ -216,6 +243,8 @@ class OpenAICompatibleProvider:
                                     emit = pending_buf
                                     pending_buf = ""
                                 if emit:
+                                    if ttft_ms is None:
+                                        ttft_ms = int((time.perf_counter() - t0) * 1000)
                                     text_parts.append(emit)
                                     yield {"type": "delta", "text": emit}
                                 break
@@ -223,6 +252,8 @@ class OpenAICompatibleProvider:
         if pending_buf and not in_think_block and not tc_acc:
             clean_tail = _strip_think_tags(pending_buf)
             if clean_tail:
+                if ttft_ms is None:
+                    ttft_ms = int((time.perf_counter() - t0) * 1000)
                 text_parts.append(clean_tail)
                 yield {"type": "delta", "text": clean_tail}
 
@@ -248,6 +279,7 @@ class OpenAICompatibleProvider:
         if raw_tc_list:
             raw_msg["tool_calls"] = raw_tc_list
 
+        latency_ms = int((time.perf_counter() - t0) * 1000)
         yield {
             "type": "response",
             "resp": ProviderResponse(
@@ -256,6 +288,10 @@ class OpenAICompatibleProvider:
                 raw_assistant_message=raw_msg,
                 provider=self.name,
                 model=model,
+                latency_ms=latency_ms,
+                ttft_ms=ttft_ms,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
             ),
         }
 
@@ -293,14 +329,29 @@ class GeminiProvider:
         text_parts: list[str] = []
         parsed_calls: list[dict[str, Any]] = []
         raw_content: Any = None
+        t0 = time.perf_counter()
+        ttft_ms: int | None = None
+        input_tokens: int | None = None
+        output_tokens: int | None = None
 
         for ch in self.client.models.generate_content_stream(
             model=model,
             contents=contents,
             config=config,
         ):
+            um = getattr(ch, "usage_metadata", None)
+            if um is not None:
+                pt = getattr(um, "prompt_token_count", None)
+                ct = getattr(um, "candidates_token_count", None)
+                if isinstance(pt, int):
+                    input_tokens = pt
+                if isinstance(ct, int):
+                    output_tokens = ct
+
             fcs = getattr(ch, "function_calls", None) or []
             if fcs:
+                if ttft_ms is None:
+                    ttft_ms = int((time.perf_counter() - t0) * 1000)
                 for idx, fc in enumerate(fcs):
                     parsed_calls.append(
                         {
@@ -315,6 +366,8 @@ class GeminiProvider:
 
             piece = getattr(ch, "text", None)
             if piece and not parsed_calls:
+                if ttft_ms is None:
+                    ttft_ms = int((time.perf_counter() - t0) * 1000)
                 text_parts.append(piece)
                 yield {"type": "delta", "text": piece}
 
@@ -322,6 +375,7 @@ class GeminiProvider:
                 raw_content = ch.candidates[0].content
 
         full_text = "".join(text_parts).strip() if not parsed_calls else ""
+        latency_ms = int((time.perf_counter() - t0) * 1000)
         yield {
             "type": "response",
             "resp": ProviderResponse(
@@ -330,5 +384,9 @@ class GeminiProvider:
                 raw_assistant_message=raw_content,
                 provider="gemini",
                 model=model,
+                latency_ms=latency_ms,
+                ttft_ms=ttft_ms,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
             ),
         }

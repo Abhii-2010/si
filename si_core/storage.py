@@ -194,6 +194,26 @@ def init_db() -> None:
                     hit_count INTEGER NOT NULL DEFAULT 1,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS provider_telemetry (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id TEXT DEFAULT '',
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    intent TEXT DEFAULT '',
+                    privacy_level TEXT DEFAULT 'normal',
+                    latency_ms INTEGER NOT NULL DEFAULT 0,
+                    ttft_ms INTEGER DEFAULT NULL,
+                    input_tokens INTEGER DEFAULT NULL,
+                    output_tokens INTEGER DEFAULT NULL,
+                    estimated_cost_usd REAL DEFAULT NULL,
+                    tool_calls_count INTEGER NOT NULL DEFAULT 0,
+                    tool_names_json TEXT DEFAULT '[]',
+                    success INTEGER NOT NULL DEFAULT 1,
+                    fallback_from TEXT DEFAULT '',
+                    error_text TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             count = conn.execute("SELECT COUNT(*) FROM routines").fetchone()[0]
@@ -206,6 +226,7 @@ def init_db() -> None:
             defaults = {
                 "pc_control_armed": "true",
                 "full_approval": "false",
+                "privacy_policy": "strict",
                 "operation_mode": "automatic",
                 "preferred_provider": "auto",
                 "ollama_base_url": "http://127.0.0.1:11434/v1",
@@ -936,3 +957,87 @@ def get_brain_stats() -> dict[str, Any]:
         "success_rate": round((ok_cnt / total) * 100, 1) if total > 0 else 100.0,
         "avg_confidence": round(float(s_row["avg_conf"] or 0.0) * 100, 1),
     }
+
+
+# ---------------------------------------------------------------------------
+# Provider Intelligence Telemetry
+# ---------------------------------------------------------------------------
+
+def insert_provider_telemetry(
+    *,
+    job_id: str = "",
+    provider: str,
+    model: str,
+    intent: str = "",
+    privacy_level: str = "normal",
+    latency_ms: int = 0,
+    ttft_ms: int | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    estimated_cost_usd: float | None = None,
+    tool_calls_count: int = 0,
+    tool_names: list[str] | None = None,
+    success: bool = True,
+    fallback_from: str = "",
+    error_text: str = "",
+) -> dict[str, Any]:
+    now = _now_iso()
+    tools_json = json.dumps(tool_names or [])
+    with _DB_LOCK:
+        with _connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO provider_telemetry (
+                    job_id, provider, model, intent, privacy_level, latency_ms, ttft_ms,
+                    input_tokens, output_tokens, estimated_cost_usd, tool_calls_count,
+                    tool_names_json, success, fallback_from, error_text, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job_id,
+                    provider,
+                    model,
+                    intent,
+                    privacy_level,
+                    int(latency_ms),
+                    ttft_ms,
+                    input_tokens,
+                    output_tokens,
+                    estimated_cost_usd,
+                    int(tool_calls_count),
+                    tools_json,
+                    1 if success else 0,
+                    fallback_from,
+                    (error_text or "")[:300],
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM provider_telemetry WHERE id = ?", (cur.lastrowid,)).fetchone()
+    d = dict(row) if row else {}
+    if d:
+        try:
+            d["tool_names"] = json.loads(d.pop("tool_names_json", "[]") or "[]")
+        except json.JSONDecodeError:
+            d["tool_names"] = []
+        d["success"] = bool(d.get("success", 1))
+    return d
+
+
+def list_provider_telemetry(limit: int = 50) -> list[dict[str, Any]]:
+    with _DB_LOCK:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM provider_telemetry ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["tool_names"] = json.loads(d.pop("tool_names_json", "[]") or "[]")
+        except json.JSONDecodeError:
+            d["tool_names"] = []
+        d["success"] = bool(d.get("success", 1))
+        out.append(d)
+    return out
