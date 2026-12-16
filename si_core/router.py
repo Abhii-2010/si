@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any
 
-from si_core import connectivity, privacy, storage
+from si_core import connectivity, privacy, resources, storage
 
 _CODING_RE = re.compile(
     r"\b(code|debug|fix|error|errors|bug|python|java|c\+\+|cpp|javascript|typescript|react|vite|"
@@ -139,7 +139,20 @@ def build_execution_plan(
     def _local_candidates() -> list[dict[str, str]]:
         if not ollama_ok:
             return []
-        return [{"provider": "ollama", "model": local_model}]
+        cap = resources.check_local_model_capacity(local_model, conn)
+        chosen = local_model
+        if cap.get("recommended_cpu_only_or_compact"):
+            loaded = [str(m) for m in (conn.get("loaded_models") or []) if m]
+            if loaded and chosen not in loaded:
+                chosen = loaded[0]
+            else:
+                installed = sorted(
+                    (m for m in (conn.get("installed_models") or []) if isinstance(m, dict) and m.get("name")),
+                    key=lambda m: float(m.get("size_gb") or 99.0),
+                )
+                if installed and float(installed[0].get("size_gb") or 99.0) <= 3.5:
+                    chosen = str(installed[0]["name"])
+        return [{"provider": "ollama", "model": chosen}]
 
     def _compat_candidates() -> list[dict[str, str]]:
         if not compat_ok or not compat_model:

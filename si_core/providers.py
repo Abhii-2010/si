@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import re
@@ -12,6 +13,8 @@ from typing import Any, Callable, Iterator, get_type_hints
 
 from google import genai
 from google.genai import types
+
+from si_core import resources
 
 
 @dataclass
@@ -165,7 +168,10 @@ class OpenAICompatibleProvider:
         input_tokens: int | None = None
         output_tokens: int | None = None
 
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+        slot_provider = "ollama" if self.is_ollama else self.name
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(resources.acquire_provider_slot(slot_provider, timeout_sec=self.timeout_sec))
+            resp = stack.enter_context(urllib.request.urlopen(req, timeout=self.timeout_sec))
             for raw_line in resp:
                 line = raw_line.decode("utf-8", errors="ignore").strip()
                 if not line.startswith("data: "):
@@ -334,45 +340,47 @@ class GeminiProvider:
         input_tokens: int | None = None
         output_tokens: int | None = None
 
-        for ch in self.client.models.generate_content_stream(
-            model=model,
-            contents=contents,
-            config=config,
-        ):
-            um = getattr(ch, "usage_metadata", None)
-            if um is not None:
-                pt = getattr(um, "prompt_token_count", None)
-                ct = getattr(um, "candidates_token_count", None)
-                if isinstance(pt, int):
-                    input_tokens = pt
-                if isinstance(ct, int):
-                    output_tokens = ct
+        with resources.acquire_provider_slot("gemini", timeout_sec=18.0):
+            stream_resp = self.client.models.generate_content_stream(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+            for ch in stream_resp:
+                um = getattr(ch, "usage_metadata", None)
+                if um is not None:
+                    pt = getattr(um, "prompt_token_count", None)
+                    ct = getattr(um, "candidates_token_count", None)
+                    if isinstance(pt, int):
+                        input_tokens = pt
+                    if isinstance(ct, int):
+                        output_tokens = ct
 
-            fcs = getattr(ch, "function_calls", None) or []
-            if fcs:
-                if ttft_ms is None:
-                    ttft_ms = int((time.perf_counter() - t0) * 1000)
-                for idx, fc in enumerate(fcs):
-                    parsed_calls.append(
-                        {
-                            "id": getattr(fc, "id", None) or f"gcall_{len(parsed_calls) + idx}",
-                            "name": fc.name,
-                            "args": dict(fc.args or {}),
-                        }
-                    )
-                if getattr(ch, "candidates", None):
+                fcs = getattr(ch, "function_calls", None) or []
+                if fcs:
+                    if ttft_ms is None:
+                        ttft_ms = int((time.perf_counter() - t0) * 1000)
+                    for idx, fc in enumerate(fcs):
+                        parsed_calls.append(
+                            {
+                                "id": getattr(fc, "id", None) or f"gcall_{len(parsed_calls) + idx}",
+                                "name": fc.name,
+                                "args": dict(fc.args or {}),
+                            }
+                        )
+                    if getattr(ch, "candidates", None):
+                        raw_content = ch.candidates[0].content
+                    continue
+
+                piece = getattr(ch, "text", None)
+                if piece and not parsed_calls:
+                    if ttft_ms is None:
+                        ttft_ms = int((time.perf_counter() - t0) * 1000)
+                    text_parts.append(piece)
+                    yield {"type": "delta", "text": piece}
+
+                if getattr(ch, "candidates", None) and raw_content is None:
                     raw_content = ch.candidates[0].content
-                continue
-
-            piece = getattr(ch, "text", None)
-            if piece and not parsed_calls:
-                if ttft_ms is None:
-                    ttft_ms = int((time.perf_counter() - t0) * 1000)
-                text_parts.append(piece)
-                yield {"type": "delta", "text": piece}
-
-            if getattr(ch, "candidates", None) and raw_content is None:
-                raw_content = ch.candidates[0].content
 
         full_text = "".join(text_parts).strip() if not parsed_calls else ""
         latency_ms = int((time.perf_counter() - t0) * 1000)

@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 from google.genai import types
 
-from si_core import brain, cache, connectivity, language, memory, planner, providers, router, safety, skills_kb, storage, telemetry, tools, verifier
+from si_core import brain, cache, connectivity, language, memory, planner, providers, resources, router, safety, skills_kb, storage, telemetry, tools, verifier
 
 _TOOL_GROUP_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
     (
@@ -794,14 +794,13 @@ def _run_provider_loop(
             yield {"type": "tool_start", "job_id": job_id, "tool": tc["name"], "args": tc["args"]}
 
         results_by_idx: dict[int, tuple[dict[str, Any], dict[str, Any] | None]] = {}
-        with ThreadPoolExecutor(max_workers=min(4, max(1, len(resp.tool_calls)))) as pool:
-            fut_map = {
-                pool.submit(_execute_single_tool, tc["name"], tc["args"], job_id): (idx, tc)
-                for idx, tc in enumerate(resp.tool_calls)
-            }
-            for fut in as_completed(fut_map):
-                idx, _ = fut_map[fut]
-                results_by_idx[idx] = fut.result()
+        fut_map = {
+            resources.submit_tool(_execute_single_tool, tc["name"], tc["args"], job_id): (idx, tc)
+            for idx, tc in enumerate(resp.tool_calls)
+        }
+        for fut in as_completed(fut_map):
+            idx, _ = fut_map[fut]
+            results_by_idx[idx] = fut.result()
 
         if is_gemini:
             g_parts: list[types.Part] = []
@@ -1187,11 +1186,15 @@ def stream_command(
             }
             if privacy_level not in {"sensitive", "local_only"}:
                 cache.RESPONSE_CACHE.set(f"{target_lang}::{clean_prompt}", intent, payload)
-            threading.Thread(
-                target=brain.learn_from_episode,
-                args=(clean_prompt, intent, actions_taken, final_text, True, ""),
-                daemon=True,
-            ).start()
+            resources.submit_background(
+                brain.learn_from_episode,
+                clean_prompt,
+                intent,
+                actions_taken,
+                final_text,
+                True,
+                "",
+            )
             yield payload
             return
 
@@ -1247,11 +1250,15 @@ def stream_command(
 
     friendly = "All active AI providers failed to respond. Check local Ollama (`ollama serve`) or your Gemini API key."
     storage.update_job(job_id, status="failed", error_text=last_error, duration_ms=dur, finished_at=datetime.now().isoformat(timespec="seconds"))
-    threading.Thread(
-        target=brain.learn_from_episode,
-        args=(clean_prompt, intent, [], "", False, last_error),
-        daemon=True,
-    ).start()
+    resources.submit_background(
+        brain.learn_from_episode,
+        clean_prompt,
+        intent,
+        [],
+        "",
+        False,
+        last_error,
+    )
     storage.add_message("system-error", friendly, session_id=session_id)
     yield {
         "type": "error",

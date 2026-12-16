@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from si_core import agent, brain, cache, connectivity, laptop_control, memory, planner, privacy, proactive, providers, router, safety, storage, stt, telemetry, tools, voice
+from si_core import agent, brain, cache, connectivity, laptop_control, memory, planner, privacy, proactive, providers, resources, router, safety, storage, stt, telemetry, tools, voice
 
 BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
@@ -71,7 +71,7 @@ def _get_api_key(body: dict[str, Any] | None = None) -> str:
 load_env_file()
 storage.init_db()
 storage.reconcile_interrupted_jobs()
-threading.Thread(target=brain.consolidate_and_train, daemon=True).start()
+resources.submit_background(brain.consolidate_and_train)
 
 _ALLOWED_ORIGINS = {
     "http://localhost:8000",
@@ -276,7 +276,14 @@ async def get_telemetry() -> dict[str, Any]:
 
 @app.get("/api/intelligence/telemetry")
 async def get_intelligence_telemetry(limit: int = 60) -> dict[str, Any]:
-    return await asyncio.to_thread(telemetry.get_telemetry_summary, limit)
+    out = await asyncio.to_thread(telemetry.get_telemetry_summary, limit)
+    out["resources"] = await asyncio.to_thread(resources.get_resource_status)
+    return out
+
+
+@app.get("/api/resources")
+async def get_resources_endpoint() -> dict[str, Any]:
+    return await asyncio.to_thread(resources.get_resource_status)
 
 
 @app.get("/api/insights")
@@ -506,7 +513,7 @@ async def chat_stream(request: Request) -> StreamingResponse:
         finally:
             q.put(None)
 
-    threading.Thread(target=worker, daemon=True).start()
+    resources.submit_chat_worker(worker)
 
     async def event_gen():
         while True:
@@ -539,7 +546,7 @@ def _launch_background_job(prompt: str, preferred_model: str, session_id: str, r
             job_id=job["id"],
         )
 
-    threading.Thread(target=runner, daemon=True).start()
+    resources.submit_background(runner)
     return job
 
 
